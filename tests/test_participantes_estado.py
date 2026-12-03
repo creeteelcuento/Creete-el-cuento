@@ -1,9 +1,30 @@
 import unittest
 
-from src.participantes_estado import estado_participante
+from src.participantes_estado import estado_participante, obtener_descripcion_profesional
 
 
 class ParticipantesEstadoTest(unittest.TestCase):
+    def test_lee_descripcion_profesional_desde_columna_de_supabase(self):
+        self.assertEqual(
+            obtener_descripcion_profesional({"descripcion_profesional": "Trayectoria"}),
+            "Trayectoria",
+        )
+
+    def test_admite_descripcion_del_esquema_anterior(self):
+        self.assertEqual(
+            obtener_descripcion_profesional({"descripcion": "Descripción previa"}),
+            "Descripción previa",
+        )
+
+    def test_prioriza_columna_profesional_si_existen_ambas(self):
+        self.assertEqual(
+            obtener_descripcion_profesional({
+                "descripcion_profesional": "Actual",
+                "descripcion": "Antigua",
+            }),
+            "Actual",
+        )
+
     def test_pago_vigente_convierte_estado_pendiente_en_activa(self):
         self.assertEqual(estado_participante("Pendiente de pago", "Pagado"), "Activa")
 
