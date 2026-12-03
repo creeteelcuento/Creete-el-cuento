@@ -85,6 +85,16 @@ Las donaciones se cargan y guardan en la tabla existente `Donaciones`. Sus
 comprobantes opcionales se almacenan en el bucket privado configurado para
 pagos. El panel suma las donaciones por fecha del registro.
 
+## Participantes
+
+La sección **Registro** permite crear participantes y **Participantes** muestra
+su información de contacto y descripción profesional, con opciones para editar
+los datos y gestionar la carta de compromiso. El botón **Exportar Excel**
+descarga los resultados visibles según la búsqueda y el filtro de rol. Para
+guardar la descripción profesional en Supabase, ejecuta una vez
+`supabase/migrations/20261202000000_add_descripcion_participantes.sql` en el SQL
+Editor de Supabase.
+
 ## Becas
 
 Las participantes cuyo rol en `Participantes` sea `Becada` aparecen en Gestión
