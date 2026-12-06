@@ -1,6 +1,11 @@
 import unittest
+from datetime import date
 
-from src.participantes_estado import estado_participante, obtener_descripcion_profesional
+from src.participantes_estado import (
+    actividades_desde_ingreso,
+    estado_participante,
+    obtener_descripcion_profesional,
+)
 
 
 class ParticipantesEstadoTest(unittest.TestCase):
@@ -36,6 +41,38 @@ class ParticipantesEstadoTest(unittest.TestCase):
 
     def test_sin_pago_vigente_conserva_estado_de_proceso(self):
         self.assertEqual(estado_participante("En validación de perfil", "Pendiente"), "En validación de perfil")
+
+    def test_actividades_marcadas_consideran_fecha_de_ingreso(self):
+        actividades = [
+            {"id": 1, "fecha": date(2026, 12, 1)},
+            {"id": 2, "fecha": date(2026, 12, 5)},
+            {"id": 3, "fecha": date(2026, 12, 6)},
+        ]
+
+        elegibles = actividades_desde_ingreso(
+            {"creado_en": "2026-12-05T23:30:00-03:00"},
+            actividades,
+        )
+
+        self.assertEqual([actividad["id"] for actividad in elegibles], [2, 3])
+
+    def test_actividades_historicas_se_conservan_si_no_hay_fecha_de_ingreso(self):
+        actividades = [{"id": 1, "fecha": date(2026, 12, 1)}]
+
+        self.assertEqual(actividades_desde_ingreso({}, actividades), actividades)
+
+    def test_usa_inicio_de_membresia_como_respaldo_si_falta_fecha_de_registro(self):
+        actividades = [
+            {"id": 1, "fecha": date(2026, 11, 8)},
+            {"id": 2, "fecha": date(2026, 11, 16)},
+            {"id": 3, "fecha": date(2026, 12, 6)},
+        ]
+
+        elegibles = actividades_desde_ingreso(
+            {}, actividades, fecha_ingreso_alternativa=date(2026, 11, 16)
+        )
+
+        self.assertEqual([actividad["id"] for actividad in elegibles], [2, 3])
 
 
 if __name__ == "__main__":

@@ -57,9 +57,17 @@ class ClientePrueba:
     def __init__(self):
         self.filas = []
         self.error_insercion = False
+        self.error_rpc = None
         self.almacenamiento = AlmacenamientoPrueba()
+        self.rpc_nombre = None
 
     def table(self, _nombre):
+        return ConsultaPrueba(self)
+
+    def rpc(self, nombre, _parametros):
+        self.rpc_nombre = nombre
+        if self.error_rpc:
+            raise self.error_rpc
         return ConsultaPrueba(self)
 
     @property
@@ -92,6 +100,7 @@ class PagosSupabaseTest(unittest.TestCase):
         self.assertEqual(pagos[0]["fecha"], date(2026, 11, 10))
         self.assertEqual(pagos[0]["vencimiento"], date(2027, 5, 9))
         self.assertIsNone(pagos[0]["comprobante_url"])
+        self.assertEqual(self.cliente.rpc_nombre, "obtener_pagos_historial")
 
     def test_normaliza_esquema_anterior_con_campos_acentuados(self):
         self.cliente.filas = [{
@@ -143,6 +152,77 @@ class PagosSupabaseTest(unittest.TestCase):
 
         self.assertEqual(membresias[7]["inicio"], date(2026, 11, 12))
         self.assertEqual(membresias[7]["vencimiento"], date(2027, 5, 12))
+
+    def test_pago_sin_participante_se_conserva_sin_crear_membresia(self):
+        self.cliente.filas = [{
+            "id": "pago-preservado",
+            "participante_id": None,
+            "monto": 25000,
+            "metodo_pago": "Transferencia",
+            "fecha_pago": "2026-11-12",
+            "duracion_meses": 6,
+            "fecha_vencimiento": "2027-05-12",
+            "comprobante_url": None,
+        }]
+
+        pagos = cargar_pagos(self.cliente)
+
+        self.assertEqual(len(pagos), 1)
+        self.assertIsNone(pagos[0]["participante_id"])
+        self.assertEqual(pagos[0]["monto"], 25000)
+        self.assertEqual(crear_membresias(pagos), {})
+
+    def test_pago_desvinculado_sin_id_no_impide_cargar_las_membresias(self):
+        self.cliente.filas = [
+            {
+                "participante_id": None,
+                "monto": 25000,
+                "metodo_pago": "Transferencia",
+                "fecha_pago": "2026-11-12",
+                "duracion_meses": 6,
+                "fecha_inicio": "2026-11-12",
+                "fecha_vencimiento": "2027-05-12",
+            },
+            {
+                "participante_id": 7,
+                "monto": 30000,
+                "metodo_pago": "PayPal",
+                "fecha_pago": "2026-11-15",
+                "duracion_meses": 6,
+                "fecha_inicio": "2026-11-15",
+                "fecha_vencimiento": "2027-05-15",
+            },
+        ]
+
+        pagos = cargar_pagos(self.cliente)
+        membresias = crear_membresias(pagos)
+        pago_desvinculado = next(pago for pago in pagos if pago["participante_id"] is None)
+
+        self.assertEqual(len(pagos), 2)
+        self.assertTrue(pago_desvinculado["id"].startswith("pago_desvinculado:"))
+        self.assertEqual(pago_desvinculado["inicio"], date(2026, 11, 12))
+        self.assertEqual(pago_desvinculado["vencimiento"], date(2027, 5, 12))
+        self.assertEqual(sum(pago["monto"] for pago in pagos), 55000)
+        self.assertEqual(membresias[7]["inicio"], date(2026, 11, 15))
+        self.assertEqual(membresias[7]["vencimiento"], date(2027, 5, 15))
+
+    def test_carga_usa_consulta_compatible_si_falta_el_rpc(self):
+        self.cliente.error_rpc = RuntimeError("PGRST202: función no encontrada")
+        self.cliente.filas = [{
+            "participante_id": None,
+            "monto": 25000,
+            "metodo_pago": "Transferencia",
+            "fecha_pago": "2026-11-12",
+            "duracion_meses": 6,
+            "fecha_inicio": "2026-11-12",
+            "fecha_vencimiento": "2027-05-12",
+        }]
+
+        pagos = cargar_pagos(self.cliente)
+
+        self.assertEqual(len(pagos), 1)
+        self.assertEqual(pagos[0]["monto"], 25000)
+        self.assertIsNone(pagos[0]["participante_id"])
 
     def test_guarda_comprobante_y_fila_en_supabase(self):
         pago = guardar_pago(

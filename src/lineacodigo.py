@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import base64
 import csv
+import importlib
 import io
 import mimetypes
 import re
 import os
+import time
 import uuid
 
 from httpx import HTTPError
@@ -33,7 +35,17 @@ from donaciones_supabase import (
     cargar_donaciones as cargar_donaciones_db,
     guardar_donacion as guardar_donacion_db,
 )
-from participantes_estado import estado_participante, obtener_descripcion_profesional
+import historial_supabase
+if not hasattr(historial_supabase, "fusionar_logs_locales"):
+    historial_supabase = importlib.reload(historial_supabase)
+fusionar_logs_locales = historial_supabase.fusionar_logs_locales
+guardar_accion_historial = historial_supabase.guardar_accion
+import participantes_estado
+if not hasattr(participantes_estado, "actividades_desde_ingreso"):
+    participantes_estado = importlib.reload(participantes_estado)
+actividades_desde_ingreso = participantes_estado.actividades_desde_ingreso
+estado_participante = participantes_estado.estado_participante
+obtener_descripcion_profesional = participantes_estado.obtener_descripcion_profesional
 from participantes_export import crear_excel_participantes
 from pagos_supabase import (
     cargar_pagos as cargar_pagos_db,
@@ -89,8 +101,14 @@ DIAS_ALERTA = 15                 # alerta de vencimiento: faltan 15 días o meno
 PRECIO_DEMO = 25000              # monto ficticio solo para datos de ejemplo
 URL_DATASTUDIO = "https://lookerstudio.google.com/"   # pega aquí el enlace de tu informe
 ROLES = ["Mentora", "Emprendedora", "Becada", "Red de psicólogos", "Red de coaches"]
-PAISES = ["Chile", "Argentina", "Bolivia", "Brasil", "Colombia", "Ecuador", "España", "México", "Perú",
-          "Uruguay", "Venezuela", "Otro"]
+PAISES = [
+    "Alemania", "Argentina", "Australia", "Bolivia", "Brasil", "Canadá", "Chile",
+    "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España",
+    "Estados Unidos", "Francia", "Guatemala", "Honduras", "Italia", "Japón",
+    "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Portugal",
+    "Puerto Rico", "Reino Unido", "República Dominicana", "Uruguay", "Venezuela",
+    "Otro",
+]
 SIGUIENTE_PASO = {
     "Mentora": ("En validación de perfil", "Validación de perfil por la coordinadora"),
     "Emprendedora": ("Pendiente de pago", "Pago directo de membresía"),
@@ -163,17 +181,17 @@ section[data-testid="stSidebar"] > div:first-child {width:250px !important; back
 [data-testid="stSidebarContent"] {padding:0 !important;}
 [data-testid="stSidebarUserContent"] {padding:1rem 12px 2rem 12px;}
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:4px;}
-.logo-box {background:#fff; border-radius:16px; padding:12px; margin:10px 0 22px 0; text-align:center; font-weight:800; color:@INK; line-height:1.2;}
-.logo-box img {height:72px; max-width:100%; object-fit:contain;}
+.logo-box {background:transparent; padding:4px 0; margin:8px 0 18px; text-align:center; font-weight:800; color:@INK; line-height:1.2;}
+.logo-box img {display:block; height:104px; width:100%; max-width:100%; object-fit:contain; margin:0 auto;}
 .nav-g {font-size:11px; font-weight:700; letter-spacing:.14em; color:#B8A55E; margin:16px 0 4px 6px; text-transform:uppercase;}
-section[data-testid="stSidebar"] [class*="st-key-nav_"] button, section[data-testid="stSidebar"] [class*="st-key-navon_"] button {width:100%; min-height:44px; justify-content:flex-start; background:transparent; border:0; border-radius:12px; box-shadow:none; color:#EFE8D0; padding:0 14px;}
-section[data-testid="stSidebar"] [class*="st-key-nav_"] button > div, section[data-testid="stSidebar"] [class*="st-key-navon_"] button > div {justify-content:flex-start; gap:10px;}
-section[data-testid="stSidebar"] [class*="st-key-nav_"] button p, section[data-testid="stSidebar"] [class*="st-key-navon_"] button p {font-weight:600; font-size:14px; color:#EFE8D0;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button {width:100%; min-height:44px; justify-content:flex-start; background:transparent; border:0; border-radius:12px; box-shadow:none; color:#EFE8D0; padding:0 14px;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button > div {justify-content:flex-start; gap:10px;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button p {font-weight:600; font-size:14px; color:#EFE8D0;}
 section[data-testid="stSidebar"] [class*="st-key-nav_"] button:hover {background:rgba(255,255,255,.08);}
-section[data-testid="stSidebar"] [class*="st-key-navon_"] button, section[data-testid="stSidebar"] [class*="st-key-navon_"] button:hover {background:linear-gradient(135deg,#F7D44C,#D9A514) !important;}
-section[data-testid="stSidebar"] [class*="st-key-navon_"] button p {color:@INK; font-weight:700;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"], section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]:hover {background:linear-gradient(135deg,#F7D44C,#D9A514) !important;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p {color:@INK; font-weight:700;}
 section[data-testid="stSidebar"] [data-testid="stIconMaterial"] {color:@GOLD2 !important;}
-section[data-testid="stSidebar"] [class*="st-key-navon_"] [data-testid="stIconMaterial"] {color:@INK !important;}
+section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {color:@INK !important;}
 .user-card {display:flex; align-items:center; gap:10px; margin-top:26px; padding:12px; border-radius:14px; background:rgba(255,255,255,.07); border:1px solid rgba(242,194,48,.25);}
 .user-card .av {width:38px; height:38px; border-radius:12px; background:@GOLD2; color:@INK; font-weight:800; display:flex; align-items:center; justify-content:center; font-size:14px;}
 .user-card b {display:block; color:#fff; font-size:13px;}
@@ -210,6 +228,7 @@ section[data-testid="stSidebar"] [class*="st-key-navon_"] [data-testid="stIconMa
 .ml {font-size:13px; color:@MUTED; line-height:1.3;}
 .mv {font-size:clamp(20px,2vw,27px); font-weight:800; line-height:1.15; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}.ms {font-size:12px; color:@MUTED; margin-top:4px;}
 .info {background:@PASTEL; border:1px solid @LINE; color:@INK; border-radius:12px; padding:10px 14px; font-size:13px;}
+.info-revocacion {background:#FDE8E7; border-color:#F0B7B2; color:#7F2D28;}
 
 /* Botones */
 .stButton > button, .stFormSubmitButton > button {border:1px solid #1B1810; background:@GOLD2; color:@INK; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
@@ -221,6 +240,8 @@ section[data-testid="stSidebar"] [class*="st-key-navon_"] [data-testid="stIconMa
 [class*="st-key-mini_"] button {min-height:32px; padding:0 14px; background:#fff; border:1px solid #D6C98F; border-radius:99px;}
 [class*="st-key-mini_"] button p {font-size:12px; font-weight:600;}
 [class*="st-key-mini_"] button:hover {background:@PASTEL; border-color:@GOLD;}
+[class*="st-key-mini_eliminar_part_"] button {background:#FDE8E7; border-color:#D98282; color:#7F2D28;}
+[class*="st-key-mini_eliminar_part_"] button:hover {background:#F8D3D0; border-color:#B85C55; color:#7F2D28;}
 
 /* Campos */
 [data-testid="stWidgetLabel"] p {font-weight:600; font-size:13px;}
@@ -231,8 +252,11 @@ section[data-testid="stSidebar"] [class*="st-key-navon_"] [data-testid="stIconMa
 
 /* Chips */
 .chip {display:inline-block; padding:3px 11px; border-radius:99px; font-size:12px; font-weight:600; border:1px solid #DCCB86; color:@INK; background:@PASTEL; white-space:normal; overflow-wrap:anywhere;}
+.beca-rol-estado {display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:4px 0;}
+.beca-rol-estado .muted {font-size:11px; line-height:1.2;}
 .c-pagado, .c-activa {background:#DDF5E4; color:#14532D; border-color:#9ED9B1;}
 .c-vencer {background:#FFF1BF; color:#6B4E00; border-color:#E6C34D;}
+.c-dias-alerta {background:#FDE0DD; color:#8A1C14; border-color:#F0A8A2;}
 .c-vencido {background:#FDE0DD; color:#8A1C14; border-color:#F0A8A2;}
 .c-exento {background:#EDE6FB; color:#4B2E8A; border-color:#CDBDF2;}
 .c-inact {background:#ECEAE3; color:#55503F; border-color:#D5D1C2;}
@@ -433,7 +457,8 @@ def total_mes(lista: list[dict], k: tuple[int, int]) -> int:
 
 def chip(estado: str) -> str:
     clase = {"Pagado": "c-pagado", "Por vencer": "c-vencer", "Vencido": "c-vencido", "Becado (exento)": "c-exento",
-             "Becada": "c-exento", "Activa": "c-activa", "Inactiva": "c-inact"}.get(estado, "")
+             "Becada": "c-exento", "Activa": "c-activa", "Inactiva": "c-inact",
+             "Beca revocada": "c-inact"}.get(estado, "")
     punto = "● " if estado in ("Pagado", "Por vencer", "Vencido") else ""
     return f'<span class="chip {clase}">{punto}{escape(estado)}</span>'
 
@@ -511,12 +536,49 @@ def grafico_h(datos: list[tuple[str, float]], color: str = C_GOLD2, fmt=lambda v
 
 
 # ───────────────────────────── CAPA DE DATOS (en memoria) ─────────────────────
-def registrar_log(accion: str, detalle: str, archivo_nombre: str | None = None, archivo_bytes: bytes | None = None) -> None:
+def invalidar_cache_historial() -> None:
+    st.session_state.pop("_historial_acciones_cache", None)
+
+
+def registrar_log(
+    accion: str,
+    detalle: str,
+    archivo_nombre: str | None = None,
+    archivo_bytes: bytes | None = None,
+    evitar_duplicado_desde: datetime | str | None = None,
+    url_comprobante: str | None = None,
+) -> None:
     s = st.session_state
     s.setdefault("historial_logs", [])
-    nuevo_id = max([x["id"] for x in s.historial_logs] + [0]) + 1
-    s.historial_logs.insert(0, dict(id=nuevo_id, ts=ahora(), accion=accion, detalle=detalle,
-                                    archivo_nombre=archivo_nombre, archivo_bytes=archivo_bytes))
+    email_usuario = s.get("usuario_email")
+    if not email_usuario:
+        try:
+            email_usuario = getattr(cliente_supabase().auth.get_user().user, "email", None)
+        except Exception:
+            email_usuario = None
+    try:
+        guardar_accion_historial(
+            cliente_supabase(),
+            email_usuario or "sistema@desconocido.com",
+            accion,
+            detalle,
+            url_comprobante=url_comprobante,
+            evitar_duplicado_desde=evitar_duplicado_desde,
+        )
+    except Exception as exc:
+        nuevo_id = max([x["id"] for x in s.historial_logs] + [0]) + 1
+        s.historial_logs.insert(0, dict(
+            id=nuevo_id,
+            ts=ahora(),
+            accion=accion,
+            detalle=detalle,
+            archivo_nombre=archivo_nombre,
+            archivo_bytes=archivo_bytes,
+        ))
+        s.setdefault("_historial_errores", []).append(
+            f"La acción se realizó, pero no se pudo guardar en el historial de Supabase: {exc}"
+        )
+    invalidar_cache_historial()
 
 def cargar_participantes_desde_db() -> list:
     """Carga todos los participantes desde Supabase."""
@@ -711,6 +773,55 @@ def ultimo_comprobante(pid: int) -> dict | None:
     return max(cs, key=lambda x: (x["fecha"], str(x.get("creado_en") or ""), str(x["id"]))) if cs else None
 
 
+def nombre_participante_pago(pago: dict) -> str:
+    pid = pago.get("participante_id")
+    p = next((persona for persona in st.session_state.participantes if persona["id"] == pid), None)
+    return p["nombre"] if p else "Participante eliminada"
+
+
+def eliminar_participante(pid: int) -> str | None:
+    s = st.session_state
+    p = participante(pid)
+    nombre = p["nombre"]
+    ruta_carta = p.get("url_carta_compromiso")
+    inicio_eliminacion = datetime.now(timezone.utc)
+
+    cliente_supabase().rpc(
+        "eliminar_participante_conservar_pagos",
+        {"p_participante_id": pid},
+    ).execute()
+
+    advertencia = None
+    if ruta_carta:
+        prefijo_carta = f"cartas/{pid}/"
+        if not str(ruta_carta).startswith(prefijo_carta):
+            advertencia = "No se pudo verificar la ruta de la carta para eliminarla de Storage."
+        else:
+            try:
+                cliente_supabase().storage.from_(SUPABASE_LETTERS_BUCKET).remove([ruta_carta])
+            except Exception as exc:
+                advertencia = f"No se pudo eliminar la carta de Storage: {exc}"
+
+    s.participantes = [persona for persona in s.participantes if persona["id"] != pid]
+    s.becas = [beca for beca in s.becas if beca["participante_id"] != pid]
+    s.asistencias = {(aid, participante_id) for aid, participante_id in s.asistencias
+                     if participante_id != pid}
+    s.ausencias = {(aid, participante_id) for aid, participante_id in s.ausencias
+                   if participante_id != pid}
+    s.pagos = [
+        {**pago, "participante_id": None} if pago["participante_id"] == pid else pago
+        for pago in s.pagos
+    ]
+    s.membresias.pop(pid, None)
+    s.setdefault("cartas_inaccesibles", set()).discard(pid)
+    registrar_log(
+        "Eliminación de participante",
+        f"Se eliminó a {nombre}; los pagos históricos se conservaron.",
+        evitar_duplicado_desde=inicio_eliminacion,
+    )
+    return advertencia
+
+
 def registrar_pago(pid: int, monto: int, metodo: str, fecha: date, meses: int, archivo=None) -> None:
     s = st.session_state
     persona = participante(pid)
@@ -740,6 +851,7 @@ def registrar_pago(pid: int, monto: int, metodo: str, fecha: date, meses: int, a
         cliente_supabase().table("historial_acciones").insert(datos_historial).execute()
     except Exception as exc:
         st.warning(f"El pago se guardó, pero no se pudo registrar en historial_acciones: {exc}")
+    invalidar_cache_historial()
 
 
 def registrar_donacion(donante: str, monto: int, fecha: date, archivo) -> None:
@@ -748,12 +860,27 @@ def registrar_donacion(donante: str, monto: int, fecha: date, archivo) -> None:
         cliente_supabase(), SUPABASE_PAYMENTS_BUCKET, donante, monto, fecha, archivo
     )
     s.donaciones.append(donacion)
-    registrar_log("Registro de donación", f"Se registró donación de {plata(monto)} de '{donante}'.",
-                  archivo.name if archivo else None, archivo.getvalue() if archivo else None)
+    registrar_log(
+        "Registro de donación",
+        f"Se registró donación de {plata(monto)} de '{donante}'.",
+        archivo.name if archivo else None,
+        archivo.getvalue() if archivo else None,
+        url_comprobante=donacion.get("comprobante_url"),
+    )
 
 
 def email_valido(c: str) -> bool:
     return re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", c) is not None
+
+
+def correo_ya_registrado_en_db(correo: str) -> bool:
+    filas = cliente_supabase().table("Participantes").select("correo").execute().data or []
+    normalizado = correo.strip().casefold()
+    return any(
+        str(fila.get("correo") or "").strip().casefold() == normalizado
+        for fila in filas
+    )
+
 
 #NUEVO, PARA EL SUPABASE
 def guardar_participante_en_db(
@@ -789,6 +916,34 @@ def actualizar_participante_en_db(pid: int, datos: dict[str, str]) -> tuple[dict
         return None, str(exc)
 
 
+def sincronizar_estado_participantes_beca() -> list[str]:
+    s = st.session_state
+    errores = []
+    for p in s.participantes:
+        beca = beca_actual(p["id"])
+        if not beca:
+            continue
+
+        if beca_vigente(p, beca, hoy()):
+            datos = {"rol": "Becada", "estado": "Activa"}
+        elif beca.get("estado") == "Revocada":
+            datos = {"estado": "Beca revocada"}
+        else:
+            continue
+
+        if all(p.get(campo) == valor for campo, valor in datos.items()):
+            continue
+
+        actualizado, error = actualizar_participante_en_db(p["id"], datos)
+        if error or actualizado is None:
+            errores.append(
+                f'{p["nombre"]}: {error or "Supabase no confirmó los cambios."}'
+            )
+            continue
+        p.update(datos)
+    return errores
+
+
 @st.dialog("Editar participante", width="large")
 def dialogo_editar_participante(pid: int) -> None:
     p = participante(pid)
@@ -816,6 +971,11 @@ def dialogo_editar_participante(pid: int) -> None:
         return
 
     nombre, correo = nombre.strip(), correo.strip().lower()
+    beca_actual_participante = beca_actual(pid)
+    tiene_beca_vigente = (
+        beca_actual_participante is not None
+        and beca_vigente(p, beca_actual_participante, hoy())
+    )
     if not nombre or not correo:
         st.error("Completa el nombre y el correo electrónico.")
     elif not email_valido(correo):
@@ -823,8 +983,8 @@ def dialogo_editar_participante(pid: int) -> None:
     elif any(otro["id"] != pid and otro["correo"].strip().lower() == correo
              for otro in st.session_state.participantes):
         st.error("Ese correo ya está registrado por otra participante.")
-    elif rol != p["rol"] and "Becada" in (rol, p["rol"]):
-        st.error("Actualiza o revoca primero la beca desde el módulo Becas; después podrás cambiar el rol.")
+    elif rol != p["rol"] and tiene_beca_vigente:
+        st.error("Revoca primero la beca vigente desde el módulo Becas; después podrás cambiar el rol.")
     else:
         datos = {
             "nombre": nombre,
@@ -842,8 +1002,30 @@ def dialogo_editar_participante(pid: int) -> None:
         if error or actualizado is None:
             st.error(f"No se pudo actualizar la participante: {error or 'Supabase no devolvió los datos actualizados.'}")
         else:
+            cambios = []
+            for campo, etiqueta in (
+                ("nombre", "nombre"),
+                ("correo", "correo"),
+                ("telefono", "teléfono"),
+                ("pais", "país"),
+                ("rol", "rol"),
+                ("descripcion", "descripción profesional"),
+            ):
+                anterior = str(p.get(campo) or "").strip()
+                nuevo = str(datos[campo] or "").strip()
+                if anterior != nuevo:
+                    if campo == "rol":
+                        cambios.append(f"rol de {anterior} a {nuevo}")
+                    else:
+                        cambios.append(etiqueta)
             p.update(datos)
             p["descripcion"] = obtener_descripcion_profesional(actualizado) or datos["descripcion"]
+            p["estado"] = actualizado.get("estado", datos_db.get("estado", p.get("estado")))
+            if cambios:
+                registrar_log(
+                    "Actualización de participante",
+                    f"Se actualizaron los datos de {nombre}: {', '.join(cambios)}.",
+                )
             st.session_state.flash = f"Datos de {nombre} actualizados."
             st.rerun()
 
@@ -863,7 +1045,7 @@ def guardar_participante() -> None:
         s.f_msg = ("error", "Completa nombre, correo, país y rol para guardar.")
     elif not email_valido(correo):
         s.f_msg = ("error", "El correo no tiene un formato válido.")
-    elif any(p["correo"].lower() == correo for p in s.participantes):
+    elif any(p["correo"].strip().casefold() == correo.casefold() for p in s.participantes):
         s.f_msg = ("error", "Ese correo ya está registrado: no se permiten duplicados.")
     elif s.f_rol == "Mentora" and carta is None:
         s.f_msg = ("error", "La carta de compromiso es obligatoria para registrar a una mentora.")
@@ -874,6 +1056,17 @@ def guardar_participante() -> None:
     elif es_becada and termino_beca <= inicio_beca:
         s.f_msg = ("error", "El término de la beca debe ser posterior al inicio.")
     else:
+        try:
+            if correo_ya_registrado_en_db(correo):
+                s.f_msg = ("error", "Ese correo ya está registrado en Supabase.")
+                return
+        except Exception as exc:
+            s.f_msg = (
+                "error",
+                f"No se pudo verificar el correo en Supabase; no se guardó el registro: {exc}",
+            )
+            return
+
         estado = SIGUIENTE_PASO[s.f_rol][0]
         
         # 1. Intentar guardar en Supabase primero
@@ -916,8 +1109,13 @@ def guardar_participante() -> None:
                     )
             else:
                 s.f_msg = ("ok", f"{nombre} quedó registrada como {s.f_rol.lower()} · siguiente paso: {estado.lower()}.")
-            registrar_log("Registro de participante", f"Se agregó a {nombre} ({s.f_pais}) como {s.f_rol}.",
-                          carta.name if carta else None, carta.getvalue() if carta else None)
+            registrar_log(
+                "Registro de participante",
+                f"Se agregó a {nombre} ({s.f_pais}) como {s.f_rol}.",
+                carta.name if carta else None,
+                carta.getvalue() if carta else None,
+                url_comprobante=url_carta_compromiso,
+            )
             
             # Limpiar el formulario
             s.f_nombre = s.f_correo = s.f_tel = s.f_desc = ""
@@ -946,10 +1144,29 @@ def detalle_inactiva(b: dict) -> str:
 
 def asignar_beca(pid: int, motivo: str, inicio: date, termino: date) -> None:
     s = st.session_state
-    beca = guardar_beca_db(cliente_supabase(), pid, motivo, inicio, termino, hoy())
+    p = participante(pid)
+    datos_previos = {"rol": p["rol"], "estado": p["estado"]}
+    actualizado, error = actualizar_participante_en_db(
+        pid, {"rol": "Becada", "estado": "Activa"}
+    )
+    if error or actualizado is None:
+        detalle = error or "Supabase no devolvió los datos actualizados."
+        raise RuntimeError(f"No se pudo asignar el rol de Becada: {detalle}")
+
+    try:
+        beca = guardar_beca_db(cliente_supabase(), pid, motivo, inicio, termino, hoy())
+    except Exception as exc:
+        _, error_reversion = actualizar_participante_en_db(pid, datos_previos)
+        if error_reversion:
+            raise RuntimeError(
+                f"No se pudo guardar la beca ({exc}) y tampoco restaurar el rol anterior: "
+                f"{error_reversion}"
+            ) from exc
+        raise
+
     s.becas.append(beca)
-    participante(pid)["estado"] = "Activa"
-    registrar_log("Asignación de beca", f"Se otorgó beca a {participante(pid)['nombre']} por '{motivo}'.")
+    p.update({"rol": "Becada", "estado": "Activa"})
+    registrar_log("Asignación de beca", f"Se otorgó beca a {p['nombre']} por '{motivo}'.")
 
 
 def revocar_beca(pid: int, motivo: str) -> None:
@@ -957,10 +1174,31 @@ def revocar_beca(pid: int, motivo: str) -> None:
     b = beca_actual(pid)
     if b is None:
         raise RuntimeError("No existe una asignación formal de beca para revocar.")
-    revocada = revocar_beca_db(cliente_supabase(), b["id"], motivo, hoy())
+    p = participante(pid)
+    estado_anterior = p["estado"]
+    actualizado, error = actualizar_participante_en_db(
+        pid, {"estado": "Beca revocada"}
+    )
+    if error or actualizado is None:
+        detalle = error or "Supabase no devolvió los datos actualizados."
+        raise RuntimeError(f"No se pudo actualizar el estado de la participante: {detalle}")
+
+    try:
+        revocada = revocar_beca_db(cliente_supabase(), b["id"], motivo, hoy())
+    except Exception as exc:
+        _, error_reversion = actualizar_participante_en_db(
+            pid, {"estado": estado_anterior}
+        )
+        if error_reversion:
+            raise RuntimeError(
+                f"No se pudo revocar la beca ({exc}) y tampoco restaurar el estado anterior: "
+                f"{error_reversion}"
+            ) from exc
+        raise
+
     s.becas = [revocada if registro["id"] == b["id"] else registro for registro in s.becas]
-    participante(pid)["estado"] = "Beca revocada"
-    registrar_log("Revocación de beca", f"Se revocó la beca a {participante(pid)['nombre']}. Motivo: {motivo}")
+    p["estado"] = "Beca revocada"
+    registrar_log("Revocación de beca", f"Se revocó la beca a {p['nombre']}. Motivo: {motivo}")
 
 
 def marca(aid: int, pid: int) -> str:
@@ -1161,29 +1399,14 @@ def guardar_carta_participante(pid: int, archivo, nombre_participante: str | Non
         }).execute()
     except Exception as exc:
         st.warning(f"La carta se guardó, pero no se pudo registrar en historial_acciones: {exc}")
+    invalidar_cache_historial()
     return ruta
 
 
-def validar_carta_en_storage(ruta: str) -> bool:
-    """Comprueba en silencio que la ruta de la carta exista en Storage."""
-    if ruta.startswith(("https://", "http://")):
-        return True
-    try:
-        cliente_supabase().storage.from_(SUPABASE_LETTERS_BUCKET).create_signed_url(ruta, 3600)
-        return True
-    except Exception:
-        return False
-
-
-def carta_participante_accesible(p: dict) -> bool:
+def tiene_carta_para_ver(p: dict) -> bool:
     pid = p["id"]
     ruta = p.get("url_carta_compromiso")
-    if not ruta or pid in st.session_state.get("cartas_inaccesibles", set()):
-        return False
-    if not validar_carta_en_storage(str(ruta)):
-        st.session_state.setdefault("cartas_inaccesibles", set()).add(pid)
-        return False
-    return True
+    return bool(ruta and pid not in st.session_state.get("cartas_inaccesibles", set()))
 
 
 @st.dialog("Comprobante de pago")
@@ -1211,7 +1434,7 @@ def dialogo_historial_fin() -> None:
             reverse=True,
         )
         html(tabla_html(["Fecha", "Participante", "Monto", "Método", "Comprobante"],
-                        [[fecha_txt(x["fecha"]), escape(participante(x["participante_id"])["nombre"]), plata(x["monto"]),
+                        [[fecha_txt(x["fecha"]), escape(nombre_participante_pago(x)), plata(x["monto"]),
                           escape(x["metodo"]), "Sí" if x["comprobante_url"] else "—"] for x in hist]))
     with tabs[1]:
         dones = sorted(st.session_state.donaciones, key=lambda x: x["fecha"], reverse=True)
@@ -1235,6 +1458,9 @@ def dialogo_ver_carta(pid: int) -> None:
         mostrar_archivo(nombre, contenido, "Descargar carta")
     except Exception:
         st.session_state.setdefault("cartas_inaccesibles", set()).add(pid)
+        st.session_state["flash"] = (
+            f"No se pudo abrir la carta de {p['nombre']}; puedes subirla nuevamente."
+        )
         st.rerun()
 
 
@@ -1290,6 +1516,48 @@ def dialogo_revocar(pid: int) -> None:
                 st.rerun()
 
 
+@st.dialog("Eliminar participante")
+def dialogo_eliminar_participante(pid: int) -> None:
+    p = participante(pid)
+    st.warning(
+        f"Se eliminará permanentemente a {p['nombre']}, junto con sus becas y asistencias. "
+        "Los pagos históricos y sus comprobantes se conservarán para no alterar los ingresos."
+    )
+    st.caption(
+        "La participante ya no aparecerá en la lista. Para incorporarla nuevamente, "
+        "deberá registrarse otra vez."
+    )
+    if st.button("Eliminar definitivamente", key=f"btn_confirmar_eliminar_part_{pid}"):
+        try:
+            advertencia = eliminar_participante(pid)
+        except Exception as exc:
+            detalle = str(exc)
+            st.error(f"No se pudo eliminar a la participante: {detalle}")
+            if "PGRST202" in detalle or "schema cache" in detalle.casefold():
+                st.info(
+                    "Supabase aún no reconoce la función RPC. En el SQL Editor ejecuta "
+                    "`NOTIFY pgrst, 'reload schema';`, espera unos segundos y vuelve a intentar."
+                )
+            elif "23503" in detalle or "foreign key constraint" in detalle.casefold():
+                st.info(
+                    "La relación de Pagos aún bloquea la eliminación. Ejecuta completa en "
+                    "Supabase la migración "
+                    "`supabase/migrations/20261205230000_delete_participantes_conservar_pagos.sql` "
+                    "para conservar los pagos y permitir desvincularlos."
+                )
+            else:
+                st.info(
+                    "Verifica que se haya aplicado en Supabase la migración "
+                    "`supabase/migrations/20261205230000_delete_participantes_conservar_pagos.sql`."
+                )
+        else:
+            mensaje = f"{p['nombre']} fue eliminada. Los pagos históricos se conservaron."
+            if advertencia:
+                mensaje = f"{mensaje} {advertencia}"
+            st.session_state.flash = mensaje
+            st.rerun()
+
+
 @st.dialog("Renovar beca")
 def dialogo_renovar(pid: int) -> None:
     st.caption(participante(pid)["nombre"])
@@ -1320,17 +1588,8 @@ def pagina_panel() -> None:
         if f["vence"] and f["estado"] != "Becado (exento)"
         and 0 <= (f["vence"] - h).days <= DIAS_ALERTA
     ]
-    becas_por_vencer = []
-    for p in P:
-        beca = beca_actual(p["id"])
-        if not beca or not beca_vigente(p, beca, h):
-            continue
-        dias_restantes = (beca["termino"] - h).days
-        if 0 <= dias_restantes <= DIAS_ALERTA:
-            becas_por_vencer.append((p, beca, dias_restantes))
-    becas_por_vencer.sort(key=lambda registro: (registro[2], registro[0]["nombre"].casefold()))
     vencidas = [f for f in filas if f["estado"] == "Vencido"]
-    por_vencer_total = len(alerta) + len(becas_por_vencer)
+    por_vencer_total = len(alerta)
     ultimas = [(p, beca_actual(p["id"])) for p in P]
     becas_act = sum(beca_vigente(p, b, h) for p, b in ultimas)
     becas_rev = sum(bool(b and b["estado"] == "Revocada") for _, b in ultimas)
@@ -1339,6 +1598,21 @@ def pagina_panel() -> None:
 
     hero("Panel general", f"¡Hola, {NOMBRE_USUARIA}!", "Resumen de participantes, membresías e ingresos de la fundación.",
          [("Participantes activas", activas), ("Por vencer", por_vencer_total), ("Vencidas", len(vencidas))])
+    if not s.pagos_db_ok:
+        st.warning(
+            f"No se pudieron cargar los pagos desde Supabase: {s.pagos_db_error}. "
+            "Los ingresos y las vigencias pueden aparecer incompletos."
+        )
+        if st.button("Reintentar carga de pagos", key="btn_reintentar_pagos_panel"):
+            try:
+                s.pagos = cargar_pagos_db(cliente_supabase())
+                s.membresias = crear_membresias(s.pagos)
+            except Exception as exc:
+                s.pagos_db_error = str(exc)
+                st.error(f"La conexión de pagos sigue fallando: {exc}")
+            else:
+                s.pagos_db_ok, s.pagos_db_error = True, None
+                st.rerun()
     if not s.donaciones_db_ok:
         st.warning(f"No se pudieron cargar las donaciones de Supabase: {s.donaciones_db_error}")
         if st.button("Reintentar carga de donaciones", key="btn_reintentar_donaciones"):
@@ -1351,13 +1625,19 @@ def pagina_panel() -> None:
                 s.donaciones_db_ok, s.donaciones_db_error = True, None
                 st.rerun()
 
+    ingresos_mes = plata(ing_mes + don_mes) if s.pagos_db_ok else "No disponible"
+    detalle_ingresos = (
+        f"Membresías {plata(ing_mes)} · Donac. {plata(don_mes)}"
+        if s.pagos_db_ok
+        else "No se pudieron cargar los pagos"
+    )
     metricas = [
-        ("users", "Participantes activas", str(activas), f"de {len(P)} registradas"),
+        ("users", "Participantes activas", str(activas), "De las participantes registradas"),
         ("clock", f"Por vencer ({DIAS_ALERTA} días)", str(por_vencer_total),
-         f"{len(alerta)} membresías · {len(becas_por_vencer)} becas · {len(vencidas)} vencidas"),
+         "Membresías próximas a vencer"),
         ("check", "Asistencia promedio", f"{asistencia_promedio()}%", "sobre actividades marcadas"),
         ("award", "Becas activas", str(becas_act), f"{becas_rev} revocadas"),
-        ("trend", "Ingresos del mes", plata(ing_mes + don_mes), f"Membresías {plata(ing_mes)} · Donac. {plata(don_mes)}"),
+        ("trend", "Ingresos del mes", ingresos_mes, detalle_ingresos),
     ]
     for col, m in zip(st.columns(5), metricas):
         celda(col, mc(*m))
@@ -1370,9 +1650,11 @@ def pagina_panel() -> None:
                             [("Membresías", [total_mes(s.pagos, m) for m in meses], C_GOLD2),
                              ("Donaciones", [total_mes(s.donaciones, m) for m in meses], C_INK)]))
     with der, st.container(key="card_por_vencer"):
-        prox = sorted([f for f in filas if f["vence"] and f["estado"] != "Becado (exento)" and (f["vence"] - h).days <= DIAS_ALERTA],
+        prox = sorted([f for f in filas
+                       if f["vence"] and f["estado"] != "Becado (exento)"
+                       and 0 <= (f["vence"] - h).days <= DIAS_ALERTA],
                       key=lambda f: f["vence"])
-        html(f'<div class="sub">Membresías por vencer ({len(prox)})</div><div class="muted">Próximos {DIAS_ALERTA} días y ya vencidas</div>')
+        html(f'<div class="sub">Membresías por vencer ({len(prox)})</div><div class="muted">Próximos {DIAS_ALERTA} días</div>')
         if not prox:
             st.caption("No hay vencimientos próximos.")
         for f in prox[:6]:
@@ -1380,24 +1662,49 @@ def pagina_panel() -> None:
             if d < 0:
                 etiqueta, clase = f"vencida hace {-d} d", "c-vencido"
             else:
-                etiqueta, clase = f"{d} días", "c-vencer" if d <= DIAS_ALERTA else ""
+                etiqueta, clase = f"{d} días", "c-dias-alerta" if d <= DIAS_ALERTA else ""
             html(f'<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F3ECCF">'
                  f'<span style="font-size:14px">{escape(f["p"]["nombre"])}</span><span class="chip {clase}">{etiqueta}</span></div>')
         if st.button("Enviar recordatorio", key="btn_recordatorio", width="stretch"):
             st.toast(f"Recordatorio registrado para {len(prox)} participante(s). (Simulado: aún no se envían correos.)")
-    with der, st.container(key="card_becas_por_vencer"):
-        html(f'<div class="sub">Becas por vencer ({len(becas_por_vencer)})</div>'
-             f'<div class="muted">Próximos {DIAS_ALERTA} días</div>')
-        if not becas_por_vencer:
-            st.caption("No hay becas próximas a vencer.")
-        for p, _, dias in becas_por_vencer[:6]:
-            etiqueta = "Vence hoy" if dias == 0 else "1 día" if dias == 1 else f"{dias} días"
-            html(f'<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F3ECCF">'
-                 f'<span style="font-size:14px">{escape(p["nombre"])}</span><span class="chip c-vencer">{etiqueta}</span></div>')
-        if st.button("Enviar recordatorio", key="btn_recordatorio_becas", width="stretch"):
+    with der, st.container(key="card_becas_por_terminar"):
+        becas_por_terminar = []
+        for p in P:
+            beca = beca_actual(p["id"])
+            if not beca or not beca_vigente(p, beca, h):
+                continue
+            dias_restantes = (beca["termino"] - h).days
+            if 0 <= dias_restantes <= DIAS_ALERTA:
+                becas_por_terminar.append((p, beca, dias_restantes))
+        becas_por_terminar.sort(key=lambda registro: (
+            registro[2],
+            registro[0]["nombre"].casefold(),
+        ))
+
+        html(
+            f'<div class="sub">Becas por terminar ({len(becas_por_terminar)})</div>'
+            f'<div class="muted">Próximos {DIAS_ALERTA} días</div>'
+        )
+        if not becas_por_terminar:
+            st.caption("No hay becas próximas a terminar.")
+        for p, _, dias in becas_por_terminar[:6]:
+            if dias == 0:
+                etiqueta = "Termina hoy"
+            elif dias == 1:
+                etiqueta = "1 día"
+            else:
+                etiqueta = f"{dias} días"
+            html(
+                '<div style="display:flex;justify-content:space-between;align-items:center;'
+                'padding:6px 0;border-bottom:1px solid #F3ECCF">'
+                f'<span style="font-size:14px">{escape(p["nombre"])}</span>'
+                f'<span class="chip c-dias-alerta">{etiqueta}</span></div>'
+            )
+        if st.button("Generar notificación", key="btn_notificacion_becas", width="stretch"):
             st.toast(
-                f"Recordatorio de vencimiento de becas registrado para "
-                f"{len(becas_por_vencer)} participante(s). (Simulado: aún no se envían correos.)"
+                f"Notificación creada: hay {len(becas_por_terminar)} beca(s) "
+                f"por terminar en los próximos {DIAS_ALERTA} días.",
+                icon="🔔",
             )
 
 def pagina_registro() -> None:
@@ -1458,6 +1765,17 @@ def pagina_participantes() -> None:
             s["_descripcion_participantes_sincronizada"] = True
             s.pop("_descripcion_participantes_error", None)
 
+    participantes_por_correo = {}
+    for persona in P:
+        correo = str(persona.get("correo") or "").strip().casefold()
+        if correo:
+            participantes_por_correo.setdefault(correo, []).append(persona)
+    duplicados = {
+        correo: personas
+        for correo, personas in participantes_por_correo.items()
+        if len(personas) > 1
+    }
+
     h = hoy()
     filas = {fila["p"]["id"]: fila for fila in filas_pagos()}
     activas = sum(estado_participante(p["estado"], estado_pago(p)) == "Activa" for p in P)
@@ -1481,6 +1799,77 @@ def pagina_participantes() -> None:
             ("Cartas de compromiso pendientes", cartas_pendientes),
         ],
     )
+    if duplicados:
+        st.warning(
+            "Se encontraron registros con el mismo correo. Consolida cada grupo para "
+            "conservar el registro con carta cuando exista y transferir pagos, becas y asistencias."
+        )
+        for correo, personas in duplicados.items():
+            nombre = personas[0]["nombre"]
+            if st.button(
+                f"Consolidar duplicados de {nombre}",
+                key=f"btn_consolidar_participantes_{personas[0]['id']}",
+            ):
+                try:
+                    respuesta = cliente_supabase().rpc(
+                        "consolidar_participantes_duplicadas_por_correo",
+                        {"p_correo": correo},
+                    ).execute()
+                    resultado = (respuesta.data or [])[0]
+                    id_canonico = int(resultado["canonical_id"])
+                    ids_duplicados = {int(pid) for pid in resultado["merged_ids"]}
+                    if not ids_duplicados:
+                        raise RuntimeError("Supabase no encontró registros duplicados para consolidar.")
+                except Exception as exc:
+                    st.error(f"No se pudieron consolidar los registros: {exc}")
+                    if "PGRST202" in str(exc) or "schema cache" in str(exc).casefold():
+                        st.info(
+                            "Ejecuta en Supabase la migración "
+                            "`supabase/migrations/20261206021500_consolidar_participantes_duplicadas.sql` "
+                            "y vuelve a intentar."
+                        )
+                else:
+                    for pago in s.pagos:
+                        if pago.get("participante_id") in ids_duplicados:
+                            pago["participante_id"] = id_canonico
+                    for beca in s.becas:
+                        if beca.get("participante_id") in ids_duplicados:
+                            beca["participante_id"] = id_canonico
+
+                    marcas = {}
+                    for aid, pid in s.ausencias:
+                        marcas[(aid, id_canonico if pid in ids_duplicados else pid)] = False
+                    for aid, pid in s.asistencias:
+                        marcas[(aid, id_canonico if pid in ids_duplicados else pid)] = True
+                    s.asistencias = {clave for clave, presente in marcas.items() if presente}
+                    s.ausencias = {clave for clave, presente in marcas.items() if not presente}
+
+                    participante_canonico = next(
+                        persona for persona in personas if persona["id"] == id_canonico
+                    )
+                    s.participantes = [
+                        participante_canonico if persona["id"] == id_canonico else persona
+                        for persona in s.participantes
+                        if persona["id"] not in ids_duplicados
+                    ]
+                    s.membresias = crear_membresias(s.pagos)
+                    invalidar_cache_historial()
+                    s.flash = (
+                        f"Se consolidaron los registros de {nombre}; "
+                        "pagos, becas y asistencias se conservaron."
+                    )
+                    st.rerun()
+
+    if s.get("_becas_participantes_sync_error"):
+        st.warning(
+            "No se pudo sincronizar el rol o estado de algunas participantes con beca: "
+            + " · ".join(s["_becas_participantes_sync_error"])
+        )
+        if st.button("Reintentar sincronización", key="btn_reintentar_roles_becadas"):
+            s["_becas_participantes_sync_error"] = sincronizar_estado_participantes_beca()
+            if not s["_becas_participantes_sync_error"]:
+                s["flash"] = "Los estados de las becas y participantes están sincronizados."
+            st.rerun()
     with st.container(key="lista_participantes"):
         html(f'<div class="sub">Listado de participantes ({len(P)})</div>')
         f1, f2, f3, f4 = st.columns([1.5, 1, .8, .8])
@@ -1503,7 +1892,7 @@ def pagina_participantes() -> None:
             )
         ]
         cartas_accesibles = {
-            p["id"]: carta_participante_accesible(p)
+            p["id"]: tiene_carta_para_ver(p)
             for p in lista
         }
         filas_exportacion = []
@@ -1564,17 +1953,30 @@ def pagina_participantes() -> None:
             for columna, p in zip(columnas, lista[inicio:inicio + 2]):
                 with columna, st.container(key=f"card_participante_{p['id']}"):
                     estado_visible = estado_participante(p["estado"], estado_pago(p))
-                    c_nombre, c_editar = st.columns([3, 1])
-                    c_nombre.markdown(
-                        f"**{escape(p['nombre'])}** · {chip(p['rol'])}",
+                    beca = beca_actual(p["id"])
+                    beca_revocada = bool(beca and beca.get("estado") == "Revocada")
+                    if beca_revocada and estado_visible == "Activa":
+                        estado_visible = "Participante activa"
+                    rol_visible = (
+                        "Beca revocada"
+                        if beca_revocada and p["rol"] == "Becada"
+                        else p["rol"]
+                    )
+                    st.markdown(
+                        f"**{escape(p['nombre'])}** · {chip(rol_visible)}",
                         unsafe_allow_html=True,
                     )
+                    c_editar, c_eliminar = st.columns(2)
                     if c_editar.button(
                         "Editar", key=f"mini_editar_part_{p['id']}", width="stretch"
                     ):
                         s["_edicion_participante_token"] = s.get("_edicion_participante_token", 0) + 1
                         dialogo_editar_participante(p["id"])
-                    c_nombre.caption(estado_visible)
+                    if c_eliminar.button(
+                        "Eliminar", key=f"mini_eliminar_part_{p['id']}", width="stretch"
+                    ):
+                        dialogo_eliminar_participante(p["id"])
+                    st.caption(estado_visible)
 
                     c_correo, c_telefono = st.columns(2)
                     c_correo.caption("Correo electrónico")
@@ -1589,7 +1991,6 @@ def pagina_participantes() -> None:
                     dias_vencimiento = (
                         (fecha_vencimiento - h).days if fecha_vencimiento else None
                     )
-                    beca = beca_actual(p["id"])
                     es_beca_vigente = beca is not None and beca_vigente(p, beca, h)
                     vencimiento_proximo = (
                         dias_vencimiento is not None
@@ -1615,6 +2016,23 @@ def pagina_participantes() -> None:
                         f'<strong>{fecha_txt(fecha_vencimiento)}</strong></div>'
                         '</div>'
                     )
+                    motivo_beca = str(beca.get("motivo") or "").strip() if beca else ""
+                    if motivo_beca and p["rol"] == "Becada":
+                        html(
+                            f'<div class="info"><b>Motivo de la beca</b><br>'
+                            f'{escape(motivo_beca)}</div>'
+                        )
+                    if beca_revocada:
+                        motivo_revocacion = str(beca.get("motivo_revocacion") or "").strip()
+                        detalle_revocacion = (
+                            escape(motivo_revocacion)
+                            if motivo_revocacion
+                            else "No hay un motivo de revocación registrado."
+                        )
+                        html(
+                            f'<div class="info info-revocacion"><b>Motivo de revocación</b><br>'
+                            f'{detalle_revocacion}</div>'
+                        )
 
                     st.markdown("**Descripción profesional**")
                     descripcion = (p.get("descripcion") or "").strip()
@@ -1644,7 +2062,19 @@ def pagina_pagos() -> None:
          [("Ingresos del mes", plata(total_mes(s.pagos, k))), ("Donaciones del mes", plata(total_mes(s.donaciones, k)))])
 
     if not s.pagos_db_ok:
-        st.error(f"No se pudo cargar el historial de pagos desde Supabase: {s.pagos_db_error}")
+        error_pagos = str(s.pagos_db_error)
+        st.error(f"No se pudo cargar el historial de pagos desde Supabase: {error_pagos}")
+        if (
+            "PGRST202" in error_pagos
+            or "schema cache" in error_pagos.casefold()
+            or "El pago no tiene participante asociado" in error_pagos
+        ):
+            st.info(
+                "La app necesita la versión actualizada que carga también los pagos históricos "
+                "desvinculados. Ejecuta en Supabase la migración "
+                "`supabase/migrations/20261206003000_merge_participantes_duplicadas.sql` "
+                "y reinicia Streamlit."
+            )
         if st.button("Reintentar conexión de pagos", key="btn_reintentar_pagos"):
             try:
                 s.pagos = cargar_pagos_db(cliente_supabase())
@@ -1790,21 +2220,36 @@ def pagina_becas() -> None:
             else:
                 s.becas_db_ok, s.becas_db_error = True, None
                 st.rerun()
+    if s.get("_becas_participantes_sync_error"):
+        st.warning(
+            "Algunas participantes con beca no pudieron sincronizar su rol o estado: "
+            + " · ".join(s["_becas_participantes_sync_error"])
+        )
 
     izq, der = st.columns([2.15, 1])
     with izq, st.container(key="card_becas_tabla"):
         html('<div class="sub">Becadas</div>')
         anchos = [1.9, 1.1, 2.1, 1.3, 1.1, 1.1]
-        cabecera(anchos, ["Nombre", "Asignación", "Vigencia (inicio – fin)", "% asistencia", "Estado", "Acción"])
+        cabecera(anchos, ["Nombre", "Asignación", "Vigencia (inicio – fin)", "% asistencia", "Rol / estado", "Acción"])
         if not registros:
             st.caption("Todavía no hay becas registradas.")
         for p, b in registros:
             if b is None:
                 est = "Becado (exento)"
+                etiqueta_rol = "Becada"
+                estado_detalle = "Sin asignación formal"
                 asignacion = "Por rol"
                 vigencia = "Sin período formal"
             else:
                 est = estado_beca(b)
+                beca_revocada = b["estado"] == "Revocada"
+                etiqueta_rol = "Beca revocada" if beca_revocada else "Becada"
+                if est == "Activa":
+                    estado_detalle = "Beca vigente"
+                elif beca_revocada and b.get("fecha_revocacion"):
+                    estado_detalle = f"Revocada el {fecha_corta(b['fecha_revocacion'])}"
+                else:
+                    estado_detalle = detalle_inactiva(b)
                 asignacion = fecha_corta(b["asignacion"])
                 vigencia = f'{fecha_corta(b["inicio"])} – {fecha_corta(b["termino"])}'
             actividades_beca = actividades_de_beca(s.actividades, b, hoy())
@@ -1814,7 +2259,11 @@ def pagina_becas() -> None:
             td(cols[1], asignacion, "nw")
             td(cols[2], vigencia, "nw")
             celda(cols[3], f'<div class="td">{barra(pct)}</div>')
-            td(cols[4], chip(est))
+            celda(
+                cols[4],
+                f'<div class="beca-rol-estado">{chip(etiqueta_rol)}'
+                f'<span class="muted">{escape(estado_detalle)}</span></div>',
+            )
             if b is None:
                 td(cols[5], "Sin registro formal")
             elif est == "Activa":
@@ -1844,7 +2293,18 @@ def nivel_chip(pct: int | None) -> str:
 def pagina_seguimiento() -> None:
     s = st.session_state
     P, acts = s.participantes, s.actividades
-    pcts = {p["id"]: pct_asistencia(p["id"], acts) for p in P}
+    actividades_por_participante = {
+        p["id"]: actividades_desde_ingreso(
+            p,
+            acts,
+            fecha_ingreso_alternativa=s.membresias.get(p["id"], {}).get("inicio"),
+        )
+        for p in P
+    }
+    pcts = {
+        p["id"]: pct_asistencia(p["id"], actividades_por_participante[p["id"]])
+        for p in P
+    }
     validos = [v for v in pcts.values() if v is not None]
     hero("Seguimiento", "Seguimiento e impacto", "Participación de cada persona en las actividades registradas.",
          [("Asistencia promedio", f"{round(sum(validos) / len(validos)) if validos else 0}%"),
@@ -1857,12 +2317,16 @@ def pagina_seguimiento() -> None:
         for p in sorted(P, key=lambda x: (pcts[x["id"]] is None, pcts[x["id"]] if pcts[x["id"]] is not None else 0)):
             if rol_f != "Todos los roles" and p["rol"] != rol_f:
                 continue
-            marcadas = sum(marca(a["id"], p["id"]) != "sin marcar" for a in acts)
+            actividades_participante = actividades_por_participante[p["id"]]
+            marcadas = sum(
+                marca(a["id"], p["id"]) != "sin marcar"
+                for a in actividades_participante
+            )
             cols = st.columns(anchos, vertical_alignment="center")
             td(cols[0], escape(p["nombre"]))
             td(cols[1], chip(p["rol"]))
             td(cols[2], escape(estado_participante(p["estado"], estado_pago(p))))
-            td(cols[3], f"{marcadas} de {len(acts)}")
+            td(cols[3], f"{marcadas}/{len(actividades_participante)}")
             celda(cols[4], f'<div class="td">{barra(pcts[p["id"]])}</div>')
             td(cols[5], nivel_chip(pcts[p["id"]]))
             sep()
@@ -1904,29 +2368,37 @@ def pagina_historial() -> None:
     s = st.session_state
     logs = []
     error_historial = None
-    try:
-        respuesta = cliente_supabase().table("historial_acciones").select("*").order("created_at", desc=True).execute()
-        for fila in respuesta.data or []:
-            ts = fecha_hora_local(fila.get("created_at")) or ahora()
-            logs.append({
-                "id": fila.get("id", f"db_{len(logs)}"),
-                "ts": ts,
-                "accion": fila.get("tipo_accion") or "Acción",
-                "detalle": fila.get("detalle") or "",
-                "url_comprobante": fila.get("url_comprobante"),
-                "archivo_nombre": None,
-                "archivo_bytes": None,
-            })
-    except Exception as exc:
-        error_historial = str(exc)
+    cache_historial = s.get("_historial_acciones_cache")
+    if cache_historial and time.monotonic() - cache_historial["cargado"] < 10:
+        filas_historial = cache_historial["filas"]
+    else:
+        try:
+            respuesta = cliente_supabase().table("historial_acciones").select("*").order("created_at", desc=True).execute()
+            filas_historial = respuesta.data or []
+            s["_historial_acciones_cache"] = {
+                "cargado": time.monotonic(),
+                "filas": filas_historial,
+            }
+        except Exception as exc:
+            filas_historial = []
+            error_historial = str(exc)
+
+    for fila in filas_historial:
+        ts = fecha_hora_local(fila.get("created_at")) or ahora()
+        logs.append({
+            "id": fila.get("id", f"db_{len(logs)}"),
+            "ts": ts,
+            "accion": fila.get("tipo_accion") or "Acción",
+            "detalle": fila.get("detalle") or "",
+            "url_comprobante": fila.get("url_comprobante"),
+            "archivo_nombre": None,
+            "archivo_bytes": None,
+        })
 
     # Conserva a la vista pagos previos a la creación de historial_acciones.
     detalles_db = {x["detalle"] for x in logs if x["accion"] == "Registro de pago"}
     for pago in s.get("pagos", []):
-        try:
-            nombre = participante(pago["participante_id"])["nombre"]
-        except (StopIteration, KeyError):
-            nombre = f"participante {pago.get('participante_id', '')}"
+        nombre = nombre_participante_pago(pago)
         detalle = f"Se registró pago de {plata(pago['monto'])} para {nombre}."
         if detalle in detalles_db:
             continue
@@ -1937,7 +2409,7 @@ def pagina_historial() -> None:
             "archivo_nombre": None, "archivo_bytes": None,
         })
 
-    logs.extend(x for x in s.get("historial_logs", []) if x.get("accion") != "Registro de pago")
+    logs = fusionar_logs_locales(logs, s.get("historial_logs", []))
     logs.sort(key=lambda x: x["ts"], reverse=True)
     h = hoy()
     hero("Auditoría", "Historial de acciones", "Registro cronológico de lo que hace el equipo, con respaldos descargables.",
@@ -1975,16 +2447,40 @@ def pagina_historial() -> None:
                 if url.startswith(("https://", "http://")):
                     c4.link_button("Ver comprobante", url, width="stretch")
                 else:
-                    try:
-                        bucket_archivo = (SUPABASE_LETTERS_BUCKET
-                                          if x["accion"] == "Subida de Carta de Compromiso"
-                                          else SUPABASE_PAYMENTS_BUCKET)
-                        datos = descargar_comprobante(cliente_supabase(), bucket_archivo, url)
-                        nombre_archivo = url.rsplit("/", 1)[-1] or "comprobante"
-                        c4.download_button("Descargar respaldo", datos, file_name=nombre_archivo,
-                                           key=clave_archivo, width="stretch")
-                    except Exception as exc:
-                        td(c4, f'<span class="muted">No disponible: {escape(str(exc))}</span>')
+                    id_archivo = str(x["id"])
+                    preparado = s.get("_historial_archivo_id") == id_archivo
+                    if preparado:
+                        c4.download_button(
+                            "Descargar respaldo",
+                            s["_historial_archivo_bytes"],
+                            file_name=s["_historial_archivo_nombre"],
+                            key=clave_archivo,
+                            width="stretch",
+                        )
+                    elif c4.button(
+                        "Preparar descarga",
+                        key=f"prepare_{clave_archivo}",
+                        width="stretch",
+                    ):
+                        bucket_archivo = (
+                            SUPABASE_LETTERS_BUCKET
+                            if x["accion"] == "Subida de Carta de Compromiso"
+                            else SUPABASE_PAYMENTS_BUCKET
+                        )
+                        try:
+                            with st.spinner("Preparando archivo..."):
+                                datos = descargar_comprobante(
+                                    cliente_supabase(), bucket_archivo, url
+                                )
+                        except Exception as exc:
+                            st.error(f"No se pudo preparar el respaldo: {exc}")
+                        else:
+                            s["_historial_archivo_id"] = id_archivo
+                            s["_historial_archivo_bytes"] = datos
+                            s["_historial_archivo_nombre"] = (
+                                url.rsplit("/", 1)[-1] or "comprobante"
+                            )
+                            st.rerun()
             elif x["archivo_bytes"] and x["archivo_nombre"]:
                 c4.download_button("Descargar respaldo", x["archivo_bytes"], file_name=x["archivo_nombre"], key=clave_archivo)
             else:
@@ -2057,6 +2553,9 @@ if not isinstance(st.session_state.get("_cliente_supabase"), Client):
     st.stop()
 
 iniciar_datos()
+if st.session_state.get("becas_db_ok") and st.session_state.get("_becas_sync_version") != 2:
+    st.session_state["_becas_participantes_sync_error"] = sincronizar_estado_participantes_beca()
+    st.session_state["_becas_sync_version"] = 2
 st.session_state.setdefault("pagina", "Panel")
 st.session_state.setdefault("carta_n", 0)
 st.session_state.setdefault("beca_n", 0)
@@ -2068,13 +2567,23 @@ def ir(destino: str) -> None:
 
 with st.sidebar:
     logo = b64("logo.png")
-    html(f'<div class="logo-box">{f"<img src={chr(34)}{logo}{chr(34)}>" if logo else "Créete el Cuento"}</div>')
+    if logo:
+        html(f'<div class="logo-box"><img src="{logo}" alt="Créete el Cuento"></div>')
+    else:
+        html('<div class="logo-box">Créete el Cuento</div>')
     for grupo, items in NAV_GRUPOS:
         html(f'<div class="nav-g">{grupo}</div>')
         for nombre, icono_nav in items:
             activa = st.session_state.pagina == nombre
-            st.button(nombre, key=f"{'navon' if activa else 'nav'}_{nombre}", icon=f":material/{icono_nav}:",
-                      on_click=ir, args=(nombre,), width="stretch")
+            st.button(
+                nombre,
+                key=f"nav_{nombre}",
+                icon=f":material/{icono_nav}:",
+                on_click=ir,
+                args=(nombre,),
+                type="primary" if activa else "secondary",
+                width="stretch",
+            )
     usuario = st.session_state.get("usuario_email", NOMBRE_USUARIA)
     iniciales = "".join(w[0] for w in usuario.strip("[]").split()[:2]).upper() or "CC"
     html(f'<div class="user-card"><div class="av">{escape(iniciales)}</div><div><b>{escape(usuario)}</b><span>Sesión autorizada</span></div></div>')
@@ -2095,3 +2604,5 @@ PAGINAS = {
     "Historial": pagina_historial,
 }
 PAGINAS[st.session_state.pagina]()
+for error_historial in st.session_state.pop("_historial_errores", []):
+    st.warning(error_historial)

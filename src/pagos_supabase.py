@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import mimetypes
 import re
 import uuid
@@ -41,11 +43,14 @@ def normalizar_pago(row: dict[str, Any]) -> dict[str, Any]:
     vencimiento = row.get("fecha_vencimiento")
     comprobante_url = row.get("comprobante_url")
     participante_id = _valor(row, "participante_id", "id_de_participante")
-    if participante_id is None:
-        raise ValueError("El pago no tiene participante asociado.")
     identificacion = _valor(row, "id", "identificación")
     if identificacion is None:
-        identificacion = f"{participante_id}:{fecha_pago.isoformat()}"
+        if participante_id is None:
+            contenido = json.dumps(row, ensure_ascii=False, sort_keys=True, default=str)
+            huella = hashlib.sha256(contenido.encode("utf-8")).hexdigest()
+            identificacion = f"pago_desvinculado:{huella}"
+        else:
+            identificacion = f"{participante_id}:{fecha_pago.isoformat()}"
 
     return {
         "id": identificacion,
@@ -65,7 +70,18 @@ def normalizar_pago(row: dict[str, Any]) -> dict[str, Any]:
 def cargar_pagos(cliente: Any) -> list[dict[str, Any]]:
     if cliente is None:
         raise RuntimeError("Falta configurar SUPABASE_URL y SUPABASE_KEY.")
-    respuesta = cliente.table("Pagos").select("*").execute()
+    try:
+        respuesta = cliente.rpc("obtener_pagos_historial", {}).execute()
+    except Exception as exc:
+        if "PGRST202" not in str(exc):
+            raise
+        try:
+            respuesta = cliente.table("Pagos").select("*").execute()
+        except Exception as fallback_exc:
+            raise RuntimeError(
+                "Supabase aún no reconoce obtener_pagos_historial (PGRST202) y la consulta "
+                f"directa de Pagos también falló: {fallback_exc}"
+            ) from fallback_exc
     pagos = [normalizar_pago(row) for row in (respuesta.data or [])]
     return sorted(
         pagos, key=lambda x: (x["fecha"], str(x.get("creado_en") or ""), str(x["id"])), reverse=True
@@ -77,6 +93,8 @@ def crear_membresias(pagos: list[dict[str, Any]]) -> dict[Any, dict[str, date]]:
     for pago in sorted(
         pagos, key=lambda x: (x["fecha"], str(x.get("creado_en") or ""), str(x["id"])), reverse=True
     ):
+        if pago["participante_id"] is None:
+            continue
         membresias.setdefault(
             pago["participante_id"],
             {"inicio": pago["inicio"], "vencimiento": pago["vencimiento"]},
