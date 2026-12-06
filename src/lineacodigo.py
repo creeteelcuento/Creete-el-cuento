@@ -2070,10 +2070,10 @@ def pagina_pagos() -> None:
             or "El pago no tiene participante asociado" in error_pagos
         ):
             st.info(
-                "La app necesita la versión actualizada que carga también los pagos históricos "
-                "desvinculados. Ejecuta en Supabase la migración "
-                "`supabase/migrations/20261206003000_merge_participantes_duplicadas.sql` "
-                "y reinicia Streamlit."
+                "Los pagos históricos se conservan, aunque alguno haya quedado sin participante "
+                "asociada. Para restaurar su carga completa, aplica en Supabase la migración "
+                "`supabase/migrations/20261206120000_restaurar_historial_pagos_desvinculados.sql` "
+                "y vuelve a intentar la conexión."
             )
         if st.button("Reintentar conexión de pagos", key="btn_reintentar_pagos"):
             try:
