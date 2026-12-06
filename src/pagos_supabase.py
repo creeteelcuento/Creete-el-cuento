@@ -73,14 +73,17 @@ def cargar_pagos(cliente: Any) -> list[dict[str, Any]]:
     try:
         respuesta = cliente.rpc("obtener_pagos_historial", {}).execute()
     except Exception as exc:
-        if "PGRST202" not in str(exc):
+        mensaje = str(exc)
+        if "PGRST202" not in mensaje and "El pago no tiene participante asociado" not in mensaje:
             raise
         try:
+            # Compatibilidad con la función antigua, que falla si encuentra pagos
+            # históricos cuyo participante fue eliminado y quedó en NULL.
             respuesta = cliente.table("Pagos").select("*").execute()
         except Exception as fallback_exc:
             raise RuntimeError(
-                "Supabase aún no reconoce obtener_pagos_historial (PGRST202) y la consulta "
-                f"directa de Pagos también falló: {fallback_exc}"
+                "No se pudo cargar el historial de pagos con la función de Supabase "
+                f"({mensaje}) ni con la consulta directa de Pagos ({fallback_exc})."
             ) from fallback_exc
     pagos = [normalizar_pago(row) for row in (respuesta.data or [])]
     return sorted(
