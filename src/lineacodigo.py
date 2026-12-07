@@ -18,6 +18,7 @@ import re
 import os
 import time
 import uuid
+from pathlib import Path, PurePosixPath
 
 from httpx import HTTPError
 from supabase import Client, SupabaseException
@@ -25,6 +26,8 @@ from supabase_auth.errors import AuthApiError, AuthRetryableError
 from dotenv import load_dotenv
 import streamlit as st
 from auth_supabase import iniciar_sesion as iniciar_sesion_supabase
+import enviar_correos
+enviar_correos = importlib.reload(enviar_correos)
 from becas_estado import actividades_de_beca, beca_vigente, becas_para_listado, fechas_pago
 from becas_supabase import (
     cargar_becas as cargar_becas_db,
@@ -55,8 +58,10 @@ from pagos_supabase import (
     sumar_meses,
 )
 
-# Cargar variables de entorno
-load_dotenv()
+# Carga el .env junto a la carpeta src para que la app use este proyecto aunque
+# Streamlit se haya iniciado desde otro directorio. En local, este archivo debe
+# prevalecer sobre variables viejas heredadas por el proceso.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
 def configuracion(nombre: str, predeterminado: str | None = None) -> str | None:
     """Lee secretos de Streamlit Cloud o, en local, variables de entorno/.env."""
@@ -75,8 +80,6 @@ SUPABASE_LETTERS_BUCKET = configuracion("SUPABASE_LETTERS_BUCKET", SUPABASE_PAYM
 
 from datetime import date, datetime, timedelta, timezone
 from html import escape
-from pathlib import Path, PurePosixPath
-
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo("America/Santiago")
@@ -96,7 +99,7 @@ def cliente_supabase() -> Client:
 
 
 ASSETS = Path(__file__).parent / "assets"
-NOMBRE_USUARIA = "[Nombre]"      # cámbialo por el nombre de la coordinadora
+NOMBRE_USUARIA = "Coordinadora"
 DIAS_ALERTA = 15                 # alerta de vencimiento: faltan 15 días o menos
 PRECIO_DEMO = 25000              # monto ficticio solo para datos de ejemplo
 URL_DATASTUDIO = "https://lookerstudio.google.com/"   # pega aquí el enlace de tu informe
@@ -192,10 +195,11 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p {color:@INK; font-weight:700;}
 section[data-testid="stSidebar"] [data-testid="stIconMaterial"] {color:@GOLD2 !important;}
 section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {color:@INK !important;}
-.user-card {display:flex; align-items:center; gap:10px; margin-top:26px; padding:12px; border-radius:14px; background:rgba(255,255,255,.07); border:1px solid rgba(242,194,48,.25);}
-.user-card .av {width:38px; height:38px; border-radius:12px; background:@GOLD2; color:@INK; font-weight:800; display:flex; align-items:center; justify-content:center; font-size:14px;}
-.user-card b {display:block; color:#fff; font-size:13px;}
-.user-card span {color:#B8A55E; font-size:12px;}
+.user-card {display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; margin-top:26px; padding:12px; border-radius:14px; background:rgba(255,255,255,.07); border:1px solid rgba(242,194,48,.25);}
+.user-card .av {flex:0 0 38px; width:38px; height:38px; border-radius:12px; background:@GOLD2; color:@INK; font-weight:800; display:flex; align-items:center; justify-content:center; font-size:14px;}
+.user-card .user-info {flex:1 1 auto; min-width:0;}
+.user-card b {display:block; color:#fff; font-size:12px; line-height:1.35; overflow-wrap:anywhere; word-break:break-word;}
+.user-card span {display:block; margin-top:4px; color:#B8A55E; font-size:11px; line-height:1.3;}
 
 /* Banner superior */
 .hero {position:relative; overflow:hidden; display:flex; justify-content:space-between; align-items:flex-start; gap:20px; background:linear-gradient(120deg,#15130E 0%,#2A2210 62%,#5A4410 100%); border-radius:22px; padding:26px 32px; margin-bottom:6px; box-shadow:0 10px 26px rgba(40,30,0,.18);}
@@ -1596,7 +1600,8 @@ def pagina_panel() -> None:
     k = (h.year, h.month)
     ing_mes, don_mes = total_mes(s.pagos, k), total_mes(s.donaciones, k)
 
-    hero("Panel general", f"¡Hola, {NOMBRE_USUARIA}!", "Resumen de participantes, membresías e ingresos de la fundación.",
+    nombre_usuario = st.session_state.get("usuario_nombre", NOMBRE_USUARIA)
+    hero("Panel general", f"¡Hola, {nombre_usuario}!", "Resumen de participantes, membresías e ingresos de la fundación.",
          [("Participantes activas", activas), ("Por vencer", por_vencer_total), ("Vencidas", len(vencidas))])
     if not s.pagos_db_ok:
         st.warning(
@@ -1665,8 +1670,34 @@ def pagina_panel() -> None:
                 etiqueta, clase = f"{d} días", "c-dias-alerta" if d <= DIAS_ALERTA else ""
             html(f'<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F3ECCF">'
                  f'<span style="font-size:14px">{escape(f["p"]["nombre"])}</span><span class="chip {clase}">{etiqueta}</span></div>')
-        if st.button("Enviar recordatorio", key="btn_recordatorio", width="stretch"):
-            st.toast(f"Recordatorio registrado para {len(prox)} participante(s). (Simulado: aún no se envían correos.)")
+        if st.button("Enviar recordatorio", key="btn_recordatorio", width="stretch", disabled=not prox):
+            enviados = 0
+            errores = []
+            for registro in prox:
+                participante = registro["p"]
+                nombre = participante.get("nombre", "participante")
+                correo = str(participante.get("correo") or "").strip()
+                dias = (registro["vence"] - h).days
+                if not email_valido(correo):
+                    errores.append(f"{nombre}: correo ausente o inválido")
+                    continue
+                ok, detalle = enviar_correos.enviar_recordatorio_membresia(
+                    nombre, correo, dias, configuracion=configuracion
+                )
+                if ok:
+                    enviados += 1
+                else:
+                    errores.append(f"{nombre}: {detalle}")
+                    # La autenticación no cambia entre destinatarias; detener evita
+                    # repetir el mismo error y llenar el panel con avisos duplicados.
+                    if "HTTP 401" in detalle:
+                        break
+            if enviados:
+                st.success(f"Se enviaron {enviados} recordatorio(s) por correo.")
+            if errores:
+                st.warning("No se enviaron estos recordatorios: " + "; ".join(errores))
+            if not enviados and not errores:
+                st.info("No hay participantes con correo válido para notificar.")
     with der, st.container(key="card_becas_por_terminar"):
         becas_por_terminar = []
         for p in P:
@@ -2530,6 +2561,17 @@ def pagina_acceso() -> None:
     else:
         st.session_state["_cliente_supabase"] = cliente
         st.session_state["usuario_email"] = correo.strip()
+        try:
+            usuario = cliente.auth.get_user().user
+            metadatos = getattr(usuario, "user_metadata", None) or {}
+            if isinstance(metadatos, dict):
+                for campo in ("display_name", "full_name", "name"):
+                    nombre = metadatos.get(campo)
+                    if isinstance(nombre, str) and nombre.strip():
+                        st.session_state["usuario_nombre"] = nombre.strip()
+                        break
+        except (AuthApiError, HTTPError, SupabaseException):
+            pass
         st.session_state.pop("login_contrasena", None)
         st.rerun()
 
@@ -2586,7 +2628,7 @@ with st.sidebar:
             )
     usuario = st.session_state.get("usuario_email", NOMBRE_USUARIA)
     iniciales = "".join(w[0] for w in usuario.strip("[]").split()[:2]).upper() or "CC"
-    html(f'<div class="user-card"><div class="av">{escape(iniciales)}</div><div><b>{escape(usuario)}</b><span>Sesión autorizada</span></div></div>')
+    html(f'<div class="user-card"><div class="av">{escape(iniciales)}</div><div class="user-info"><b>{escape(usuario)}</b><span>Sesión autorizada</span></div></div>')
     st.button("Cerrar sesión", key="btn_logout", width="stretch", on_click=cerrar_sesion)
 
 if "flash" in st.session_state:
