@@ -85,6 +85,25 @@ Las donaciones se cargan y guardan en la tabla existente `Donaciones`. Sus
 comprobantes opcionales se almacenan en el bucket privado configurado para
 pagos. El panel suma las donaciones por fecha del registro.
 
+## Recordatorios de membresía por correo
+
+El botón **Enviar recordatorio** del panel envía un correo individual mediante
+la API transaccional de Brevo a las participantes cuya membresía vence dentro
+de los próximos 15 días. Configura estas variables en `.env` para uso local o
+en los secretos de Streamlit Cloud para producción:
+
+```env
+BREVO_API_KEY=tu_api_key_de_brevo
+BREVO_SENDER_EMAIL=correo-remitente-verificado@tudominio.cl
+BREVO_SENDER_NAME=Créete el Cuento
+COORDINATOR_EMAIL=correo-coordinacion@tudominio.cl
+```
+
+Verifica el remitente en Brevo antes de enviar. La coordinadora recibe copia
+si se configura `COORDINATOR_EMAIL`. El correo incluye el nombre de la
+participante y los días que faltan, y solicita responder para contactar a
+Créete el Cuento y renovar.
+
 ## Participantes
 
 La sección **Registro** permite crear participantes y **Participantes** muestra
