@@ -114,6 +114,14 @@ guardar la descripción profesional en Supabase, ejecuta una vez
 `supabase/migrations/20261202000000_add_descripcion_participantes.sql` en el SQL
 Editor de Supabase.
 
+### Auditoría de eliminaciones
+
+Para que cada eliminación de participante quede guardada en el historial de
+forma permanente y junto con el borrado, ejecuta en el SQL Editor de Supabase el
+contenido de `supabase/migrations/20261207010000_auditar_eliminacion_participante.sql`.
+La app usa esta función transaccional para conservar la atribución del usuario
+autenticado y el registro aunque se recargue la página.
+
 ## Becas
 
 Las participantes cuyo rol en `Participantes` sea `Becada` aparecen en Gestión

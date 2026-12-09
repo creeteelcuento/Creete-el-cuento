@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import csv
 from io import BytesIO
+from io import StringIO
 from typing import Any
 
 from openpyxl import Workbook
@@ -27,6 +29,28 @@ COLUMNAS = [
 ]
 
 COLUMNAS_FECHA = {"inicio", "vence", "inicio_beca", "fin_beca"}
+
+
+def crear_csv_participantes(filas: list[dict[str, Any]]) -> bytes:
+    """Crea un CSV compatible con Excel, con fechas legibles y celdas seguras."""
+    salida = StringIO(newline="")
+    escritor = csv.writer(salida, lineterminator="\r\n")
+    escritor.writerow([titulo for _, titulo in COLUMNAS])
+
+    for fila in filas:
+        valores = []
+        for clave, _ in COLUMNAS:
+            valor = fila.get(clave)
+            if valor is None:
+                valor = ""
+            elif clave in COLUMNAS_FECHA and hasattr(valor, "strftime"):
+                valor = valor.strftime("%d/%m/%Y")
+            elif isinstance(valor, str) and valor.startswith(("=", "+", "-", "@", "\t", "\r")):
+                valor = f"'{valor}"
+            valores.append(valor)
+        escritor.writerow(valores)
+
+    return salida.getvalue().encode("utf-8-sig")
 
 
 def crear_excel_participantes(filas: list[dict[str, Any]]) -> bytes:

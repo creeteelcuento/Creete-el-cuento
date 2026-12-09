@@ -10,7 +10,6 @@ Ejecutar:  streamlit run src/lineacodigo.py
 from __future__ import annotations
 
 import base64
-import csv
 import importlib
 import io
 import mimetypes
@@ -26,6 +25,9 @@ from supabase_auth.errors import AuthApiError, AuthRetryableError
 from dotenv import load_dotenv
 import streamlit as st
 from auth_supabase import iniciar_sesion as iniciar_sesion_supabase
+from asistencia_export import crear_excel_asistencia
+from csv_export import crear_csv
+from historial_export import crear_excel_historial
 import enviar_correos
 enviar_correos = importlib.reload(enviar_correos)
 from becas_estado import actividades_de_beca, beca_vigente, becas_para_listado, fechas_pago
@@ -49,7 +51,10 @@ if not hasattr(participantes_estado, "actividades_desde_ingreso"):
 actividades_desde_ingreso = participantes_estado.actividades_desde_ingreso
 estado_participante = participantes_estado.estado_participante
 obtener_descripcion_profesional = participantes_estado.obtener_descripcion_profesional
-from participantes_export import crear_excel_participantes
+import participantes_export
+if not hasattr(participantes_export, "crear_excel_participantes"):
+    participantes_export = importlib.reload(participantes_export)
+crear_excel_participantes = participantes_export.crear_excel_participantes
 from pagos_supabase import (
     cargar_pagos as cargar_pagos_db,
     crear_membresias,
@@ -241,6 +246,10 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 .stDownloadButton > button {border:1px solid #1B1810; background:#fff; color:@INK; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
 .stDownloadButton > button:hover {background:@PASTEL; border-color:#1B1810; color:@INK;}
 .stDownloadButton > button p {font-weight:700; font-size:14px; color:@INK;}
+[class*="st-key-dl_participantes_excel"] button,
+[class*="st-key-dl_participantes_excel"] button:hover {background:@GOLD2 !important; border:1px solid #1B1810 !important; color:@INK !important; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
+[class*="st-key-dl_participantes_excel"] button p {font-family:'Poppins','Segoe UI',sans-serif !important; font-weight:700 !important; font-size:14px !important; color:@INK !important;}
+[class*="st-key-dl_participantes_excel"] button:hover {background:#E2AE1F !important;}
 [class*="st-key-mini_"] button {min-height:32px; padding:0 14px; background:#fff; border:1px solid #D6C98F; border-radius:99px;}
 [class*="st-key-mini_"] button p {font-size:12px; font-weight:600;}
 [class*="st-key-mini_"] button:hover {background:@PASTEL; border-color:@GOLD;}
@@ -310,6 +319,8 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 [class*="st-key-atta_"] button, [class*="st-key-atta_"] button:hover {background:#F6D2CB; border-color:#DFA196;}
 [class*="st-key-attp_"] button p {color:#3F7D52 !important; font-size:16px; font-weight:700;}
 [class*="st-key-atta_"] button p {color:#A5554A !important; font-size:16px; font-weight:700;}
+[class*="st-key-attx_"] button, [class*="st-key-attx_"] button:disabled {background:#E7E8EA !important; border-color:#C9CDD2 !important; box-shadow:none !important; opacity:1 !important; cursor:not-allowed !important;}
+[class*="st-key-attx_"] button p {color:#9AA0A6 !important; font-size:16px;}
 /* Tablas anchas: conservar columnas y desplazar dentro de la tarjeta. */
 .st-key-card_lista, .st-key-card_tabla, .st-key-card_asis, .st-key-card_seg, .st-key-card_becas_tabla,
 .st-key-card_hist {
@@ -479,12 +490,8 @@ def barra(pct: int | None) -> str:
     return f'<div class="pctrow"><div class="bar"><i style="width:{pct}%"></i></div><b>{pct}%</b></div>'
 
 
-def a_csv(cabeceras: list[str], filas: list[list]) -> bytes:
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(cabeceras)
-    w.writerows(filas)
-    return buf.getvalue().encode("utf-8-sig")
+def a_csv(cabeceras: list[str], filas: list[list], delimitador: str = ",") -> bytes:
+    return crear_csv(cabeceras, filas, delimitador)
 
 
 def voucher_demo(texto: str) -> bytes:
@@ -544,6 +551,13 @@ def invalidar_cache_historial() -> None:
     st.session_state.pop("_historial_acciones_cache", None)
 
 
+def nombre_responsable_actual() -> str:
+    s = st.session_state
+    nombre = str(s.get("usuario_nombre") or "").strip()
+    correo = str(s.get("usuario_email") or "").strip()
+    return nombre or correo or "Responsable no registrado"
+
+
 def registrar_log(
     accion: str,
     detalle: str,
@@ -576,6 +590,7 @@ def registrar_log(
             ts=ahora(),
             accion=accion,
             detalle=detalle,
+            responsable=nombre_responsable_actual(),
             archivo_nombre=archivo_nombre,
             archivo_bytes=archivo_bytes,
         ))
@@ -605,20 +620,80 @@ def cargar_actividades_desde_db() -> list:
         print(f"Error al cargar actividades: {e}")
         return []
 
-def guardar_actividad_en_db(nombre: str, tipo: str, modalidad: str, fecha: date, descripcion: str = "") -> dict | None:
+def guardar_actividad_en_db(
+    nombre: str, tipo: str, modalidad: str, fecha: date, descripcion: str = "", periodo: str | None = None
+) -> dict | None:
     try:
         data = {
             "nombre": nombre,
             "tipo": tipo,
             "modalidad": modalidad,
             "fecha": fecha.isoformat(),
-            "descripcion": descripcion
+            "descripcion": descripcion,
+            "periodo": str(periodo or fecha.year),
         }
         response = cliente_supabase().table("Actividades").insert(data).execute()
         return response.data[0] if response.data else None
     except Exception as e:
         print(f"Error al guardar actividad: {e}")
         return None
+
+
+def actualizar_actividad_en_db(actividad_id: int, datos: dict) -> None:
+    cliente_supabase().table("Actividades").update(datos).eq("id", actividad_id).execute()
+
+
+def eliminar_actividad_en_db(actividad_id: int) -> None:
+    """Elimina primero las marcas asociadas y luego la actividad en Supabase."""
+    cliente = cliente_supabase()
+    cliente.table("Asistencia_actividad").delete().eq("actividad_id", actividad_id).execute()
+    cliente.table("Actividades").delete().eq("id", actividad_id).execute()
+
+
+def periodo_valido(periodo: str) -> bool:
+    return len(periodo) == 4 and periodo.isdigit() and 1900 <= int(periodo) <= 9999
+
+
+def periodo_de_actividad(actividad: dict) -> str:
+    # El año de la actividad determina su período; mantener ambos campos
+    # independientes permitía que actividades futuras aparecieran bajo otro año.
+    return str(actividad["fecha"].year)
+
+
+def actividades_del_periodo_seleccionado() -> tuple[str, list[dict]]:
+    """Conserva la selección entre páginas y la corrige si el período desapareció."""
+    s = st.session_state
+    actividades = sorted(s.actividades, key=lambda act: (act["fecha"], act["id"]))
+    periodos = sorted({periodo_de_actividad(act) for act in actividades}, reverse=True)
+    opciones = ["Todos", *periodos]
+
+    solicitado = s.pop("_asis_periodo_solicitado", None)
+    if solicitado in opciones:
+        s["_periodo_asistencia_seleccionado"] = solicitado
+    elif s.get("_periodo_asistencia_seleccionado") not in opciones:
+        s["_periodo_asistencia_seleccionado"] = periodos[0] if periodos else "Todos"
+
+    periodo = s.get("_periodo_asistencia_seleccionado", "Todos")
+    filtradas = (
+        actividades
+        if periodo == "Todos"
+        else [act for act in actividades if periodo_de_actividad(act) == periodo]
+    )
+    return periodo, filtradas
+
+
+def guardar_periodo_asistencia_seleccionado() -> None:
+    """Copia el valor del widget a estado persistente entre páginas."""
+    st.session_state["_periodo_asistencia_seleccionado"] = st.session_state.get(
+        "asis_periodo_widget", "Todos"
+    )
+
+
+def sincronizar_periodo_con_fecha(clave_fecha: str, clave_periodo: str) -> None:
+    fecha = st.session_state.get(clave_fecha)
+    if isinstance(fecha, date):
+        st.session_state[clave_periodo] = str(fecha.year)
+
 
 def cargar_asistencias_desde_db() -> tuple[set, set]:
     presentes, ausentes = set(), set()
@@ -681,7 +756,8 @@ def iniciar_datos() -> None:
         fecha = datetime.fromisoformat(a["fecha"]).date() if isinstance(a["fecha"], str) else a["fecha"]
         s.actividades.append({
             "id": a["id"], "tipo": a.get("tipo", "Taller"), "nombre": a.get("nombre", ""),
-            "fecha": fecha, "modalidad": a.get("modalidad", "Online"), "descripcion": a.get("descripcion", "")
+            "fecha": fecha, "modalidad": a.get("modalidad", "Online"), "descripcion": a.get("descripcion", ""),
+            "periodo": str(a.get("periodo") or fecha.year),
         })
     
     # 3. Asistencias
@@ -735,18 +811,25 @@ def sincronizar_descripciones_participantes() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def crear_actividad(tipo: str, nombre: str, fecha: date, modalidad: str, descripcion: str = "") -> bool:
+def crear_actividad(
+    tipo: str, nombre: str, fecha: date, modalidad: str, descripcion: str = "", periodo: str | None = None
+) -> bool:
     """Crea una actividad y la guarda en Supabase."""
     s = st.session_state
     
-    actividad_db = guardar_actividad_en_db(nombre or tipo, tipo, modalidad, fecha, descripcion)
+    periodo = str(periodo or fecha.year)
+    actividad_db = guardar_actividad_en_db(nombre or tipo, tipo, modalidad, fecha, descripcion, periodo)
     
     if actividad_db:
         s.actividades.append({
             "id": actividad_db["id"], "tipo": tipo, "nombre": nombre or tipo,
-            "fecha": fecha, "modalidad": modalidad, "descripcion": descripcion
+            "fecha": fecha, "modalidad": modalidad, "descripcion": descripcion, "periodo": periodo,
         })
-        registrar_log("Nueva actividad", f"Se creó '{nombre or tipo}' ({tipo}, {modalidad.lower()}) para el {fecha_txt(fecha)}.")
+        s["_asis_periodo_solicitado"] = periodo
+        registrar_log(
+            "Nueva actividad",
+            f"Se creó '{nombre or tipo}' ({tipo}, {modalidad.lower()}) para el {fecha_txt(fecha)}, período {periodo}.",
+        )
         return True
     return False
 
@@ -832,6 +915,7 @@ def registrar_pago(pid: int, monto: int, metodo: str, fecha: date, meses: int, a
     pago = guardar_pago_db(
         cliente_supabase(), SUPABASE_PAYMENTS_BUCKET, pid, monto, metodo, fecha, meses, archivo, hoy()
     )
+    pago["_responsable"] = nombre_responsable_actual()
     s.pagos.append(pago)
     s.membresias[pid] = dict(inicio=pago["inicio"], vencimiento=pago["vencimiento"])
     participante(pid)["estado"] = "Activa"
@@ -969,6 +1053,18 @@ def dialogo_editar_participante(pid: int) -> None:
             "Descripción profesional", value=p.get("descripcion", ""),
             height=120, key=f"edit_desc_{pid}_{token}",
         )
+        st.divider()
+        st.markdown("**Carta de compromiso**")
+        if p.get("url_carta_compromiso"):
+            st.caption(f"Archivo actual: {p.get('carta_nombre') or 'Carta de compromiso'}")
+        else:
+            st.caption("No hay una carta cargada.")
+        carta_nueva = st.file_uploader(
+            "Reemplazar carta (opcional)",
+            type=CARTA_TIPOS,
+            key=f"edit_carta_{pid}_{token}",
+            help="Si no adjuntas un archivo, se conservará la carta actual.",
+        )
         guardar = st.form_submit_button("Guardar cambios")
 
     if not guardar:
@@ -1030,7 +1126,18 @@ def dialogo_editar_participante(pid: int) -> None:
                     "Actualización de participante",
                     f"Se actualizaron los datos de {nombre}: {', '.join(cambios)}.",
                 )
-            st.session_state.flash = f"Datos de {nombre} actualizados."
+            if carta_nueva is not None:
+                try:
+                    guardar_carta_participante(pid, carta_nueva)
+                except Exception as exc:
+                    st.error(
+                        f"Los datos de {nombre} se actualizaron, pero no se pudo reemplazar "
+                        f"la carta: {exc}"
+                    )
+                    return
+                st.session_state.flash = f"Datos y carta de {nombre} actualizados."
+            else:
+                st.session_state.flash = f"Datos de {nombre} actualizados."
             st.rerun()
 
 
@@ -1230,12 +1337,16 @@ def ciclar_asistencia(aid: int, pid: int) -> None:
         guardar_asistencia_en_db(aid, pid, True)
         
 
+def resumen_asistencia(pid: int, acts: list[dict]) -> tuple[int, int, int | None]:
+    """Retorna presentes, actividades elegibles y porcentaje de asistencia."""
+    presentes = sum(marca(a["id"], pid) == "presente" for a in acts)
+    tiene_marcas = any(marca(a["id"], pid) != "sin marcar" for a in acts)
+    porcentaje = round(100 * presentes / len(acts)) if acts and tiene_marcas else None
+    return presentes, len(acts), porcentaje
+
+
 def pct_asistencia(pid: int, acts: list[dict]) -> int | None:
-    """% de presencias sobre las actividades que SÍ fueron marcadas (blanco = no cuenta)."""
-    marcadas = [a for a in acts if marca(a["id"], pid) != "sin marcar"]
-    if not marcadas:
-        return None
-    return round(100 * sum(marca(a["id"], pid) == "presente" for a in marcadas) / len(marcadas))
+    return resumen_asistencia(pid, acts)[2]
 
 
 def pct_actividades(acts: list[dict], participantes: list[dict]) -> int | None:
@@ -1248,22 +1359,41 @@ def pct_actividades(acts: list[dict], participantes: list[dict]) -> int | None:
     return round(100 * pres / (pres + aus)) if pres + aus else None
 
 
-def asistencia_promedio() -> int:
-    vals = [v for v in (pct_asistencia(p["id"], st.session_state.actividades)
-                        for p in st.session_state.participantes
-                        if estado_participante(p["estado"], estado_pago(p)) == "Activa") if v is not None]
+def asistencia_promedio(actividades: list[dict] | None = None) -> int:
+    s = st.session_state
+    actividades = s.actividades if actividades is None else actividades
+    vals = []
+    for p in s.participantes:
+        if estado_participante(p["estado"], estado_pago(p)) != "Activa":
+            continue
+        actividades_participante = actividades_desde_ingreso(
+            p,
+            actividades,
+            fecha_ingreso_alternativa=s.membresias.get(p["id"], {}).get("inicio"),
+        )
+        pct = pct_asistencia(p["id"], actividades_participante)
+        if pct is not None:
+            vals.append(pct)
     return round(sum(vals) / len(vals)) if vals else 0
 
 
-def csv_asistencia(acts: list[dict]) -> bytes:
+def excel_asistencia(acts: list[dict]) -> bytes:
     filas = []
     for a in sorted(acts, key=lambda x: x["fecha"]):
         for p in st.session_state.participantes:
             m = marca(a["id"], p["id"])
             if m != "sin marcar" or estado_participante(p["estado"], estado_pago(p)) == "Activa":
-                filas.append([fecha_txt(a["fecha"]), a["tipo"], a["nombre"], a["modalidad"], p["nombre"], p["rol"],
-                              {"presente": "Presente", "ausente": "Ausente", "sin marcar": "Sin marcar"}[m]])
-    return a_csv(["Fecha", "Tipo", "Actividad", "Modalidad", "Participante", "Rol", "Asistencia"], filas)
+                filas.append([
+                    a["fecha"],
+                    periodo_de_actividad(a),
+                    a["tipo"],
+                    a["nombre"],
+                    a["modalidad"],
+                    p["nombre"],
+                    p["rol"],
+                    {"presente": "Presente", "ausente": "Ausente", "sin marcar": "Sin marcar"}[m],
+                ])
+    return crear_excel_asistencia(filas)
 
 
 # ───────────────────────────────── DIÁLOGOS ──────────────────────────────────
@@ -1368,6 +1498,8 @@ def guardar_carta_participante(pid: int, archivo, nombre_participante: str | Non
         file_options={"content-type": archivo.type or mimetypes.guess_type(nombre)[0] or "application/octet-stream",
                       "upsert": "false"},
     )
+    p = next((x for x in st.session_state.participantes if x["id"] == pid), None)
+    ruta_anterior = p.get("url_carta_compromiso") if p else None
     try:
         respuesta = cliente_supabase().table("Participantes").update(
             {"url_carta_compromiso": ruta}
@@ -1381,13 +1513,18 @@ def guardar_carta_participante(pid: int, archivo, nombre_participante: str | Non
             pass
         raise
 
-    p = next((x for x in st.session_state.participantes if x["id"] == pid), None)
     if p is not None:
         p["url_carta_compromiso"] = ruta
         p["carta_nombre"] = nombre
         p["carta"] = archivo.getvalue()
     st.session_state.setdefault("cartas_inaccesibles", set()).discard(pid)
     nombre_participante = p["nombre"] if p else (nombre_participante or f"participante {pid}")
+    accion_carta = "Reemplazo de Carta de Compromiso" if ruta_anterior else "Subida de Carta de Compromiso"
+    detalle_carta = (
+        f"Se reemplazó la carta de compromiso para {nombre_participante}."
+        if ruta_anterior
+        else f"Se adjuntó carta de compromiso para {nombre_participante}."
+    )
     usuario_email = st.session_state.get("usuario_email")
     if not usuario_email:
         try:
@@ -1397,13 +1534,18 @@ def guardar_carta_participante(pid: int, archivo, nombre_participante: str | Non
     try:
         cliente_supabase().table("historial_acciones").insert({
             "usuario_responsable": usuario_email or "sistema@desconocido.com",
-            "tipo_accion": "Subida de Carta de Compromiso",
-            "detalle": f"Se adjuntó carta de compromiso para {nombre_participante}.",
+            "tipo_accion": accion_carta,
+            "detalle": detalle_carta,
             "url_comprobante": ruta,
         }).execute()
     except Exception as exc:
         st.warning(f"La carta se guardó, pero no se pudo registrar en historial_acciones: {exc}")
     invalidar_cache_historial()
+    if ruta_anterior and str(ruta_anterior).startswith(f"cartas/{pid}/"):
+        try:
+            almacenamiento.remove([ruta_anterior])
+        except Exception as exc:
+            st.warning(f"La carta nueva quedó guardada, pero no se pudo borrar el archivo anterior: {exc}")
     return ruta
 
 
@@ -1485,22 +1627,175 @@ def dialogo_subir_carta(pid: int) -> None:
 @st.dialog("Nueva actividad", width="large")
 def dialogo_actividad() -> None:
     """Diálogo para crear nueva actividad con persistencia en Supabase."""
+    token = st.session_state.get("_nueva_actividad_form_token", 0)
     c1, c2 = st.columns(2)
     tipo = c1.selectbox("Tipo de actividad", TIPOS_ACTIVIDAD)
     modalidad = c2.selectbox("Modalidad", MODALIDADES)
     nombre = st.text_input("Nombre de la actividad (opcional)", 
                           placeholder="Ej. Marca personal")
-    fecha = st.date_input("Fecha", value=hoy(), format="DD/MM/YYYY")
+    clave_fecha = f"nueva_actividad_fecha_{token}"
+    fecha = st.date_input(
+        "Fecha",
+        value=hoy(),
+        format="DD/MM/YYYY",
+        key=clave_fecha,
+    )
     descripcion = st.text_area("Descripción (opcional)", 
                               placeholder="Detalles adicionales...",
                               height=80)
     
     if st.button("Crear actividad", key="btn_crear_actividad"):
-        if crear_actividad(tipo, nombre.strip(), fecha, modalidad, descripcion.strip()):
+        if crear_actividad(tipo, nombre.strip(), fecha, modalidad, descripcion.strip(), str(fecha.year)):
+            st.session_state["_nueva_actividad_form_token"] = token + 1
             st.session_state.flash = f"Actividad creada para el {fecha_txt(fecha)}."
             st.rerun()
         else:
             st.error("No se pudo crear la actividad. Intenta de nuevo.")
+
+
+@st.dialog("Editar actividad", width="large")
+def dialogo_editar_actividad() -> None:
+    actividades = sorted(
+        st.session_state.actividades,
+        key=lambda actividad: (actividad["fecha"], actividad["id"]),
+        reverse=True,
+    )
+    if not actividades:
+        st.info("No hay actividades para editar.")
+        return
+
+    por_id = {actividad["id"]: actividad for actividad in actividades}
+    actividad_id = st.selectbox(
+        "Actividad",
+        list(por_id),
+        format_func=lambda aid: (
+            f"{fecha_txt(por_id[aid]['fecha'])} · {por_id[aid]['nombre']} · "
+            f"{periodo_de_actividad(por_id[aid])}"
+        ),
+        key="editar_periodo_actividad_id",
+    )
+    actividad = por_id[actividad_id]
+    token = st.session_state.get("_editar_periodo_token", 0)
+    c1, c2 = st.columns(2)
+    tipo = c1.selectbox(
+        "Tipo de actividad",
+        TIPOS_ACTIVIDAD,
+        index=TIPOS_ACTIVIDAD.index(actividad["tipo"]) if actividad["tipo"] in TIPOS_ACTIVIDAD else 0,
+        key=f"editar_actividad_tipo_{actividad_id}_{token}",
+    )
+    modalidad = c2.selectbox(
+        "Modalidad",
+        MODALIDADES,
+        index=MODALIDADES.index(actividad["modalidad"]) if actividad["modalidad"] in MODALIDADES else 0,
+        key=f"editar_actividad_modalidad_{actividad_id}_{token}",
+    )
+    nombre = st.text_input(
+        "Nombre de la actividad",
+        value=actividad["nombre"],
+        key=f"editar_actividad_nombre_{actividad_id}_{token}",
+    ).strip()
+    fecha = st.date_input(
+        "Fecha",
+        value=actividad["fecha"],
+        format="DD/MM/YYYY",
+        key=f"editar_actividad_fecha_{actividad_id}_{token}",
+    )
+    descripcion = st.text_area(
+        "Descripción (opcional)",
+        value=actividad.get("descripcion", ""),
+        key=f"editar_actividad_descripcion_{actividad_id}_{token}",
+        height=80,
+    ).strip()
+
+    if st.button("Guardar cambios", key="btn_guardar_actividad"):
+        if not nombre:
+            st.error("Ingresa un nombre para la actividad.")
+        else:
+            periodo_nuevo = str(fecha.year)
+            try:
+                actualizar_actividad_en_db(
+                    actividad_id,
+                    {
+                        "nombre": nombre,
+                        "tipo": tipo,
+                        "modalidad": modalidad,
+                        "fecha": fecha.isoformat(),
+                        "periodo": periodo_nuevo,
+                        "descripcion": descripcion,
+                    },
+                )
+            except Exception as exc:
+                st.error(f"No se pudo actualizar la actividad en Supabase: {exc}")
+            else:
+                actividad.update({
+                    "nombre": nombre,
+                    "tipo": tipo,
+                    "modalidad": modalidad,
+                    "fecha": fecha,
+                    "periodo": periodo_nuevo,
+                    "descripcion": descripcion,
+                })
+                st.session_state["_asis_periodo_solicitado"] = periodo_nuevo
+                st.session_state["_editar_periodo_token"] = token + 1
+                registrar_log(
+                    "Actualización de actividad",
+                    f"Se actualizaron los datos de '{nombre}' (fecha {fecha_txt(fecha)}, período {periodo_nuevo}).",
+                )
+                st.session_state.flash = f"Actividad '{nombre}' actualizada."
+                st.rerun()
+
+
+
+@st.dialog("Eliminar actividad", width="large")
+def dialogo_eliminar_actividad(actividades: list[dict]) -> None:
+    if not actividades:
+        st.info("No hay actividades en este período para eliminar.")
+        return
+
+    actividades = sorted(actividades, key=lambda act: (act["fecha"], act["id"]), reverse=True)
+    por_id = {act["id"]: act for act in actividades}
+    actividad_id = st.selectbox(
+        "Actividad del período seleccionado",
+        list(por_id),
+        format_func=lambda aid: f"{fecha_txt(por_id[aid]['fecha'])} · {por_id[aid]['nombre']}",
+        key="eliminar_actividad_id",
+    )
+    actividad = por_id[actividad_id]
+    st.warning(
+        f"Se eliminará «{actividad['nombre']}» y todas sus marcas de asistencia. "
+        "Esta acción no se puede deshacer."
+    )
+    confirmar = st.checkbox(
+        "Confirmo que deseo eliminar esta actividad y sus asistencias.",
+        key=f"confirmar_eliminar_actividad_{actividad_id}",
+    )
+    if st.button(
+        "Eliminar actividad definitivamente",
+        key=f"btn_eliminar_actividad_{actividad_id}",
+        disabled=not confirmar,
+    ):
+        try:
+            eliminar_actividad_en_db(actividad_id)
+        except Exception as exc:
+            st.error(f"No se pudo eliminar la actividad: {exc}")
+        else:
+            st.session_state.actividades = [
+                act for act in st.session_state.actividades if act["id"] != actividad_id
+            ]
+            st.session_state.asistencias = {
+                marca for marca in st.session_state.asistencias if marca[0] != actividad_id
+            }
+            st.session_state.ausencias = {
+                marca for marca in st.session_state.ausencias if marca[0] != actividad_id
+            }
+            st.session_state.pop("_asis_periodo_solicitado", None)
+            registrar_log(
+                "Eliminación de actividad",
+                f"Se eliminó '{actividad['nombre']}' ({fecha_txt(actividad['fecha'])}, período {periodo_de_actividad(actividad)}) y sus marcas de asistencia.",
+            )
+            invalidar_cache_historial()
+            st.session_state.flash = f"Actividad '{actividad['nombre']}' eliminada."
+            st.rerun()
 
 
 @st.dialog("Revocar beca")
@@ -1599,6 +1894,10 @@ def pagina_panel() -> None:
     becas_rev = sum(bool(b and b["estado"] == "Revocada") for _, b in ultimas)
     k = (h.year, h.month)
     ing_mes, don_mes = total_mes(s.pagos, k), total_mes(s.donaciones, k)
+    periodo_asistencia, actividades_periodo = actividades_del_periodo_seleccionado()
+    periodo_asistencia_txt = (
+        f"período {periodo_asistencia}" if periodo_asistencia != "Todos" else "todos los períodos"
+    )
 
     nombre_usuario = st.session_state.get("usuario_nombre", NOMBRE_USUARIA)
     hero("Panel general", f"¡Hola, {nombre_usuario}!", "Resumen de participantes, membresías e ingresos de la fundación.",
@@ -1640,7 +1939,8 @@ def pagina_panel() -> None:
         ("users", "Participantes activas", str(activas), "De las participantes registradas"),
         ("clock", f"Por vencer ({DIAS_ALERTA} días)", str(por_vencer_total),
          "Membresías próximas a vencer"),
-        ("check", "Asistencia promedio", f"{asistencia_promedio()}%", "sobre actividades marcadas"),
+        ("check", f"Asistencia · {periodo_asistencia}", f"{asistencia_promedio(actividades_periodo)}%",
+         f"sobre actividades desde el ingreso; {periodo_asistencia_txt}"),
         ("award", "Becas activas", str(becas_act), f"{becas_rev} revocadas"),
         ("trend", "Ingresos del mes", ingresos_mes, detalle_ingresos),
     ]
@@ -1903,13 +2203,13 @@ def pagina_participantes() -> None:
             st.rerun()
     with st.container(key="lista_participantes"):
         html(f'<div class="sub">Listado de participantes ({len(P)})</div>')
-        f1, f2, f3, f4 = st.columns([1.5, 1, .8, .8])
+        f1, f2, f3 = st.columns([1.5, 1, .8])
         q = f1.text_input("Buscar", placeholder="Buscar por nombre o correo", key="q_part", label_visibility="collapsed")
         rol_f = f2.selectbox("Rol", ["Todos los roles"] + ROLES, key="q_rol", label_visibility="collapsed")
         if s.get("_descripcion_participantes_error"):
             st.warning(
                 "No se pudieron sincronizar las descripciones desde Supabase. "
-                f"Usa «Actualizar descripciones» para reintentar: {s['_descripcion_participantes_error']}"
+                f"{s['_descripcion_participantes_error']}"
             )
         consulta = q.strip().casefold()
         lista = [
@@ -1956,7 +2256,7 @@ def pagina_participantes() -> None:
                 "carta": "Cargada" if cartas_accesibles[p["id"]] else "No cargada",
             })
         f3.download_button(
-            "Exportar Excel",
+            "Exportar CSV",
             data=crear_excel_participantes(filas_exportacion),
             file_name=f"participantes_{h.isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1965,17 +2265,6 @@ def pagina_participantes() -> None:
             disabled=not lista,
             help="Descarga las participantes que coinciden con la búsqueda y el filtro de rol.",
         )
-        if f4.button("Actualizar descripciones", key="btn_actualizar_participantes", width="stretch"):
-            try:
-                sincronizar_descripciones_participantes()
-            except Exception as exc:
-                s["_descripcion_participantes_sincronizada"] = False
-                s["_descripcion_participantes_error"] = str(exc)
-                st.error(f"No se pudieron actualizar los datos desde Supabase: {exc}")
-            else:
-                s["_descripcion_participantes_sincronizada"] = True
-                s.pop("_descripcion_participantes_error", None)
-                st.rerun()
         if not lista:
             st.caption("No hay participantes que coincidan con la búsqueda.")
 
@@ -2165,22 +2454,77 @@ def pagina_pagos() -> None:
 def pagina_asistencia() -> None:
     s = st.session_state
     acts_all = sorted(s.actividades, key=lambda a: (a["fecha"], a["id"]))
+    periodo_seleccionado, acts_periodo = actividades_del_periodo_seleccionado()
+    periodos = sorted({periodo_de_actividad(a) for a in acts_all}, reverse=True)
+    opciones_periodo = ["Todos", *periodos]
+    # El widget puede haberse limpiado al navegar a otra página; restaurarlo
+    # desde la selección persistente antes de volver a mostrarlo.
+    s["asis_periodo_widget"] = periodo_seleccionado
     hero("Asistencia", "Control de asistencia", "Marca a cada participante por actividad con un clic.",
-         [("Actividades", len(acts_all)), ("Asistencia promedio", f"{asistencia_promedio()}%")])
+         [("Actividades", len(acts_periodo)),
+          ("Asistencia del período", f"{asistencia_promedio(acts_periodo)}%")])
 
-    c1, c2, c3, _ = st.columns([1.1, 1.3, 1.2, 1.6], vertical_alignment="center")
+    c1, c2, c_periodo, c3, c4, c5 = st.columns(
+        [1.1, 1.15, 1.05, 1.1, 1.15, 1.15], vertical_alignment="center"
+    )
     if c1.button("+ Nueva actividad", key="btn_nueva_actividad", width="stretch"):
         dialogo_actividad()
-    n = c2.selectbox("Mostrar", [4, 6, 8], index=1, key="asis_n", format_func=lambda v: f"Últimas {v} actividades",
-                     label_visibility="collapsed")
-    c3.download_button("Exportar CSV", csv_asistencia(acts_all), file_name="asistencia.csv", mime="text/csv",
-                       key="btn_exportar_asistencia", width="stretch")
+    if s.get("asis_n") == 8:
+        s["asis_n"] = 6
+    n = c2.selectbox(
+        "Mostrar",
+        [2, 4, 6, None],
+        index=1,
+        key="asis_n",
+        format_func=lambda v: "Todas las actividades" if v is None else f"Últimas {v} actividades",
+        label_visibility="collapsed",
+    )
+    c_periodo.selectbox(
+        "Período",
+        opciones_periodo,
+        key="asis_periodo_widget",
+        on_change=guardar_periodo_asistencia_seleccionado,
+        label_visibility="collapsed",
+    )
+    c3.download_button(
+        "Exportar Excel",
+        excel_asistencia(acts_periodo),
+        file_name="asistencia.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="btn_exportar_asistencia",
+        width="stretch",
+    )
+    if c4.button("Editar actividad", key="btn_editar_actividad", width="stretch", disabled=not acts_all):
+        dialogo_editar_actividad()
+    if c5.button(
+        "Eliminar actividad",
+        key="btn_abrir_eliminar_actividad",
+        width="stretch",
+        disabled=not acts_periodo,
+        help="Elimina una actividad del período seleccionado y sus marcas de asistencia.",
+    ):
+        dialogo_eliminar_actividad(acts_periodo)
     if not acts_all:
         st.info("Primero crea una actividad para generar una columna de fecha.")
         return
-    visibles = acts_all[-n:]
+    if not acts_periodo:
+        st.info(f"No hay actividades para el período {periodo_seleccionado}.")
+        return
+    visibles = acts_periodo if n is None else acts_periodo[-n:]
+    actividades_validas = {
+        p["id"]: {
+            actividad["id"]
+            for actividad in actividades_desde_ingreso(
+                p,
+                acts_all,
+                fecha_ingreso_alternativa=s.membresias.get(p["id"], {}).get("inicio"),
+            )
+        }
+        for p in s.participantes
+    }
     widths = [2.4] + [1] * len(visibles)
     with st.container(key="card_asis"):
+        st.caption("Los círculos grises indican actividades anteriores al ingreso de la participante y no se pueden marcar.")
         header = st.columns(widths, vertical_alignment="center")
         celda(header[0], '<div class="att-head">Participante</div>')
         for col, a in zip(header[1:], visibles):
@@ -2192,6 +2536,14 @@ def pagina_asistencia() -> None:
             celda(cols[0], f'<div style="font-weight:700;padding:6px 0;font-size:14px">{escape(p["nombre"])}'
                            f'<div class="muted" style="font-weight:400">{chip(p["rol"])} · {escape(p.get("pais", "Chile"))}</div></div>')
             for col, a in zip(cols[1:], visibles):
+                if a["id"] not in actividades_validas[p["id"]]:
+                    col.button(
+                        "\u00a0",
+                        key=f"attx_{a['id']}_{p['id']}",
+                        disabled=True,
+                        help="No corresponde: la actividad fue antes del ingreso de la participante.",
+                    )
+                    continue
                 m = marca(a["id"], p["id"])
                 pref, lbl = {"presente": ("attp", "✓"), "ausente": ("atta", "✕"), "sin marcar": ("attn", "\u00a0")}[m]
                 col.button(lbl, key=f"{pref}_{a['id']}_{p['id']}", on_click=ciclar_asistencia, args=(a["id"], p["id"]))
@@ -2199,8 +2551,9 @@ def pagina_asistencia() -> None:
         pie = st.columns(widths, vertical_alignment="center")
         celda(pie[0], '<div class="att-head" style="padding:8px 0">Presentes</div>')
         for col, a in zip(pie[1:], visibles):
-            pres = sum(marca(a["id"], p["id"]) == "presente" for p in s.participantes)
-            celda(col, f'<div class="att-title">{pres} / {len(s.participantes)}</div>')
+            elegibles = [p for p in s.participantes if a["id"] in actividades_validas[p["id"]]]
+            pres = sum(marca(a["id"], p["id"]) == "presente" for p in elegibles)
+            celda(col, f'<div class="att-title">{pres} / {len(elegibles)}</div>')
 
 
 def formulario_beca() -> None:
@@ -2213,9 +2566,21 @@ def formulario_beca() -> None:
     pid = st.selectbox("Participante", elegibles, index=None, placeholder="Elige a la participante", key=f"b_p{n}",
                        format_func=lambda i: f"{participante(i)['nombre']} · {participante(i)['rol']}")
     motivo = st.text_input("Motivo", placeholder="Describe el motivo", key=f"b_m{n}")
-    c1, c2 = st.columns(2)
-    inicio = c1.date_input("Inicio de vigencia", value=hoy(), format="DD/MM/YYYY", key=f"b_i{n}")
-    termino = c2.date_input("Término de vigencia", value=sumar_meses(hoy(), 6), format="DD/MM/YYYY", key=f"b_t{n}")
+    st.markdown("**Vigencia de la beca**")
+    inicio = st.date_input(
+        "Inicio",
+        value=hoy(),
+        format="DD/MM/YYYY",
+        key=f"b_i{n}",
+        help="Primer día en que estará vigente la beca.",
+    )
+    termino = st.date_input(
+        "Término",
+        value=sumar_meses(hoy(), 6),
+        format="DD/MM/YYYY",
+        key=f"b_t{n}",
+        help="Debe ser posterior a la fecha de inicio.",
+    )
     if st.button("Asignar beca", key="btn_beca_asignar", width="stretch"):
         if pid is None or not motivo.strip():
             st.error("Elige a la participante e indica el motivo.")
@@ -2283,7 +2648,11 @@ def pagina_becas() -> None:
                     estado_detalle = detalle_inactiva(b)
                 asignacion = fecha_corta(b["asignacion"])
                 vigencia = f'{fecha_corta(b["inicio"])} – {fecha_corta(b["termino"])}'
-            actividades_beca = actividades_de_beca(s.actividades, b, hoy())
+            actividades_beca = actividades_desde_ingreso(
+                p,
+                actividades_de_beca(s.actividades, b, hoy()),
+                fecha_ingreso_alternativa=s.membresias.get(p["id"], {}).get("inicio"),
+            )
             pct = pct_asistencia(p["id"], actividades_beca)
             cols = st.columns(anchos, vertical_alignment="center")
             td(cols[0], escape(p["nombre"]))
@@ -2323,7 +2692,8 @@ def nivel_chip(pct: int | None) -> str:
 
 def pagina_seguimiento() -> None:
     s = st.session_state
-    P, acts = s.participantes, s.actividades
+    P = s.participantes
+    periodo, acts = actividades_del_periodo_seleccionado()
     actividades_por_participante = {
         p["id"]: actividades_desde_ingreso(
             p,
@@ -2332,41 +2702,62 @@ def pagina_seguimiento() -> None:
         )
         for p in P
     }
-    pcts = {
-        p["id"]: pct_asistencia(p["id"], actividades_por_participante[p["id"]])
+    resumenes = {
+        p["id"]: resumen_asistencia(p["id"], actividades_por_participante[p["id"]])
         for p in P
     }
-    validos = [v for v in pcts.values() if v is not None]
-    hero("Seguimiento", "Seguimiento e impacto", "Participación de cada persona en las actividades registradas.",
-         [("Asistencia promedio", f"{round(sum(validos) / len(validos)) if validos else 0}%"),
-          ("En riesgo (<50%)", sum(v < 50 for v in validos)), ("Óptimas (≥80%)", sum(v >= 80 for v in validos))])
+    pcts = {pid: resumen[2] for pid, resumen in resumenes.items()}
+    validos_activas = [
+        pcts[p["id"]]
+        for p in P
+        if estado_participante(p["estado"], estado_pago(p)) == "Activa"
+        and pcts[p["id"]] is not None
+    ]
+    periodo_txt = f"período {periodo}" if periodo != "Todos" else "todos los períodos"
+    hero(
+        "Seguimiento",
+        "Seguimiento e impacto",
+        f"Participación de cada persona en las actividades de {periodo_txt}.",
+        [
+            (f"Asistencia promedio · {periodo}",
+             f"{round(sum(validos_activas) / len(validos_activas)) if validos_activas else 0}%"),
+            ("En riesgo (<50%)", sum(v < 50 for v in validos_activas)),
+            ("Óptimas (≥80%)", sum(v >= 80 for v in validos_activas)),
+        ],
+    )
     with st.container(key="card_seg"):
         f1, _ = st.columns([1.3, 3])
         rol_f = f1.selectbox("Rol", ["Todos los roles"] + ROLES, key="seg_rol", label_visibility="collapsed")
         anchos = [2, 1.5, 1.8, 1.3, 2.4, 1.2]
-        cabecera(anchos, ["Participante", "Rol", "Estado actual", "Marcadas", "Asistencia global", "Nivel"])
+        cabecera(anchos, ["Participante", "Rol", "Estado actual", "Presentes", "Asistencia del período", "Nivel"])
         for p in sorted(P, key=lambda x: (pcts[x["id"]] is None, pcts[x["id"]] if pcts[x["id"]] is not None else 0)):
             if rol_f != "Todos los roles" and p["rol"] != rol_f:
                 continue
-            actividades_participante = actividades_por_participante[p["id"]]
-            marcadas = sum(
-                marca(a["id"], p["id"]) != "sin marcar"
-                for a in actividades_participante
-            )
+            presentes, total_actividades, pct = resumenes[p["id"]]
             cols = st.columns(anchos, vertical_alignment="center")
             td(cols[0], escape(p["nombre"]))
             td(cols[1], chip(p["rol"]))
             td(cols[2], escape(estado_participante(p["estado"], estado_pago(p))))
-            td(cols[3], f"{marcadas}/{len(actividades_participante)}")
-            celda(cols[4], f'<div class="td">{barra(pcts[p["id"]])}</div>')
+            td(cols[3], f"{presentes}/{total_actividades}")
+            celda(cols[4], f'<div class="td">{barra(pct)}</div>')
             td(cols[5], nivel_chip(pcts[p["id"]]))
             sep()
-        st.caption("Ordenado de menor a mayor asistencia para detectar rápido a quién acompañar.")
+        st.caption(
+            f"Presentes y porcentaje usan las actividades de {periodo_txt} desde el ingreso de cada participante; "
+            "las anteriores al ingreso se excluyen. El promedio superior considera participantes activas. "
+            "Ordenado de menor a mayor asistencia para detectar rápido a quién acompañar."
+        )
 
 def pagina_reportes() -> None:
     s = st.session_state
     h = hoy()
     P = s.participantes
+    periodo_asistencia, actividades_periodo = actividades_del_periodo_seleccionado()
+    periodo_asistencia_txt = (
+        f"período {periodo_asistencia}"
+        if periodo_asistencia != "Todos"
+        else "todos los períodos"
+    )
     k = (h.year, h.month)
     activas = [p for p in P if estado_participante(p["estado"], estado_pago(p)) == "Activa"]
     hero("Reportes", "Resumen rápido", "Indicadores clave del mes. El análisis completo está en Data Studio.")
@@ -2374,7 +2765,9 @@ def pagina_reportes() -> None:
     for col, m in zip(st.columns(4), [
         ("users", "Participantes registradas", str(len(P)), f"{len(activas)} activas"),
         ("trend", "Ingresos del mes", plata(total_mes(s.pagos, k) + total_mes(s.donaciones, k)), "membresías + donaciones"),
-        ("check", "Asistencia promedio", f"{asistencia_promedio()}%", "sobre actividades marcadas"),
+        ("check", f"Asistencia · {periodo_asistencia}",
+         f"{asistencia_promedio(actividades_periodo)}%",
+         f"sobre actividades desde el ingreso; {periodo_asistencia_txt}"),
         ("alert", "Membresías vencidas", str(sum(estado_pago(p) == "Vencido" for p in P)), "al día de hoy"),
     ]):
         celda(col, mc(*m))
@@ -2416,11 +2809,16 @@ def pagina_historial() -> None:
 
     for fila in filas_historial:
         ts = fecha_hora_local(fila.get("created_at")) or ahora()
+        responsable = str(fila.get("usuario_responsable") or "").strip()
+        correo_actual = str(s.get("usuario_email") or "").strip()
+        if responsable and correo_actual and responsable.casefold() == correo_actual.casefold():
+            responsable = str(s.get("usuario_nombre") or correo_actual).strip()
         logs.append({
             "id": fila.get("id", f"db_{len(logs)}"),
             "ts": ts,
             "accion": fila.get("tipo_accion") or "Acción",
             "detalle": fila.get("detalle") or "",
+            "responsable": responsable or "Responsable no registrado",
             "url_comprobante": fila.get("url_comprobante"),
             "archivo_nombre": None,
             "archivo_bytes": None,
@@ -2437,6 +2835,7 @@ def pagina_historial() -> None:
         logs.append({
             "id": f"pago_{pago['id']}", "ts": ts, "accion": "Registro de pago",
             "detalle": detalle, "url_comprobante": pago.get("comprobante_url"),
+            "responsable": pago.get("_responsable") or "Responsable no registrado",
             "archivo_nombre": None, "archivo_bytes": None,
         })
 
@@ -2451,11 +2850,25 @@ def pagina_historial() -> None:
         tipos = sorted({x["accion"] for x in logs})
         tipo = f1.selectbox("Tipo de acción", ["Todas las acciones"] + tipos, key="hist_tipo", label_visibility="collapsed")
         q = f2.text_input("Buscar", placeholder="Buscar en el detalle (nombre, monto, motivo…)", key="hist_q", label_visibility="collapsed")
-        f3.download_button("Exportar CSV", a_csv(["Fecha", "Hora", "Acción", "Detalle"],
-                                                 [[fecha_txt(x["ts"].date()), x["ts"].strftime("%H:%M"), x["accion"], x["detalle"]] for x in logs]),
-                           file_name="historial_acciones.csv", mime="text/csv", key="dl_hist_csv", width="stretch")
+        f3.download_button(
+            "Exportar Excel",
+            crear_excel_historial([
+                [
+                    x["ts"].date(),
+                    x["ts"].time(),
+                    x["accion"],
+                    x.get("responsable", "Responsable no registrado"),
+                    x["detalle"],
+                ]
+                for x in logs
+            ]),
+            file_name="historial_acciones.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="dl_hist_excel",
+            width="stretch",
+        )
 
-    vistos = [x for x in logs if (tipo == "Todas las acciones" or x["accion"] == tipo) and (not q or q.lower() in x["detalle"].lower())][:100]
+    vistos = [x for x in logs if (tipo == "Todas las acciones" or x["accion"] == tipo) and (not q or q.lower() in x["detalle"].lower() or q.lower() in x.get("responsable", "").lower())][:100]
     with st.container(key="card_hist"):
         if error_historial:
             st.warning(f"No se pudo cargar historial_acciones desde Supabase: {error_historial}")
@@ -2472,7 +2885,8 @@ def pagina_historial() -> None:
             c1, c2, c3, c4 = st.columns([0.7, 1.9, 4.2, 1.5], vertical_alignment="center")
             td(c1, f'<b>{x["ts"].strftime("%H:%M")}</b>', "nw")
             td(c2, f'<span class="chip {clase_accion(x["accion"])}">{escape(x["accion"])}</span>')
-            td(c3, escape(x["detalle"]))
+            actor = escape(x.get("responsable") or "Responsable no registrado")
+            td(c3, f'{escape(x["detalle"])}<div class="muted" style="font-size:12px;margin-top:4px">Realizado por: <b>{actor}</b></div>')
             if x.get("url_comprobante"):
                 url = str(x["url_comprobante"])
                 if url.startswith(("https://", "http://")):
