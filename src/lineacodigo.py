@@ -25,8 +25,21 @@ from supabase_auth.errors import AuthApiError, AuthRetryableError
 from dotenv import load_dotenv
 import streamlit as st
 from auth_supabase import iniciar_sesion as iniciar_sesion_supabase
-from asistencia_export import crear_excel_asistencia
+from asistencia_export import crear_excel_asistencia, filas_asistencia_archivada
+import cartas_estado
+if not hasattr(cartas_estado, "verificar_cartas_participantes"):
+    cartas_estado = importlib.reload(cartas_estado)
+es_carta_no_encontrada = cartas_estado.es_carta_no_encontrada
+verificar_cartas_estado = cartas_estado.verificar_cartas_participantes
 from csv_export import crear_csv
+import finanzas_export
+if (
+    not hasattr(finanzas_export, "crear_excel_historial_financiero")
+    or not hasattr(finanzas_export, "filas_historial_financiero")
+):
+    finanzas_export = importlib.reload(finanzas_export)
+crear_excel_historial_financiero = finanzas_export.crear_excel_historial_financiero
+filas_historial_financiero = finanzas_export.filas_historial_financiero
 from historial_export import crear_excel_historial
 import enviar_correos
 enviar_correos = importlib.reload(enviar_correos)
@@ -250,6 +263,20 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 [class*="st-key-dl_participantes_excel"] button:hover {background:@GOLD2 !important; border:1px solid #1B1810 !important; color:@INK !important; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
 [class*="st-key-dl_participantes_excel"] button p {font-family:'Poppins','Segoe UI',sans-serif !important; font-weight:700 !important; font-size:14px !important; color:@INK !important;}
 [class*="st-key-dl_participantes_excel"] button:hover {background:#E2AE1F !important;}
+[class*="st-key-dl_historial_fin_csv"] button,
+[class*="st-key-dl_historial_fin_csv"] button:hover {background:@GOLD2 !important; border:1px solid #1B1810 !important; color:@INK !important; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
+[class*="st-key-dl_historial_fin_csv"] button p {font-family:'Poppins','Segoe UI',sans-serif !important; font-weight:700 !important; font-size:14px !important; color:@INK !important;}
+[class*="st-key-dl_historial_fin_csv"] button:hover {background:#E2AE1F !important;}
+[class*="st-key-btn_exportar_asistencia"] button,
+[class*="st-key-btn_exportar_asistencia"] button:hover {background:@GOLD2 !important; border:1px solid #1B1810 !important; color:@INK !important; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
+[class*="st-key-btn_exportar_asistencia"] button p {font-family:'Poppins','Segoe UI',sans-serif !important; font-weight:700 !important; font-size:14px !important; color:@INK !important;}
+[class*="st-key-btn_exportar_asistencia"] button:hover {background:#E2AE1F !important;}
+[class*="st-key-btn_abrir_eliminar_actividad"] button,
+[class*="st-key-btn_abrir_eliminar_actividad"] button:hover {background:@GOLD2 !important; border:1px solid #1B1810 !important; color:@INK !important; border-radius:12px; min-height:42px; box-shadow:none; padding:0 20px;}
+[class*="st-key-btn_abrir_eliminar_actividad"] button p {font-family:'Poppins','Segoe UI',sans-serif !important; font-weight:700 !important; font-size:14px !important; color:@INK !important;}
+[class*="st-key-btn_abrir_eliminar_actividad"] button:hover {background:#E2AE1F !important;}
+[class*="st-key-btn_abrir_eliminar_actividad"] button:disabled {background:#EAD89B !important; border-color:#D2B967 !important; color:#6A571E !important; cursor:not-allowed;}
+[class*="st-key-btn_abrir_eliminar_actividad"] button:disabled p {color:#6A571E !important;}
 [class*="st-key-mini_"] button {min-height:32px; padding:0 14px; background:#fff; border:1px solid #D6C98F; border-radius:99px;}
 [class*="st-key-mini_"] button p {font-size:12px; font-weight:600;}
 [class*="st-key-mini_"] button:hover {background:@PASTEL; border-color:@GOLD;}
@@ -321,6 +348,9 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 [class*="st-key-atta_"] button p {color:#A5554A !important; font-size:16px; font-weight:700;}
 [class*="st-key-attx_"] button, [class*="st-key-attx_"] button:disabled {background:#E7E8EA !important; border-color:#C9CDD2 !important; box-shadow:none !important; opacity:1 !important; cursor:not-allowed !important;}
 [class*="st-key-attx_"] button p {color:#9AA0A6 !important; font-size:16px;}
+.att-archived-mark {width:30px; height:30px; margin:2px auto; border:2px solid #D9CFA6; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700;}
+.att-archived-mark.present {background:#CDE8D3; border-color:#8FC39E; color:#3F7D52;}
+.att-archived-mark.absent {background:#F6D2CB; border-color:#DFA196; color:#A5554A;}
 /* Tablas anchas: conservar columnas y desplazar dentro de la tarjeta. */
 .st-key-card_lista, .st-key-card_tabla, .st-key-card_asis, .st-key-card_seg, .st-key-card_becas_tabla,
 .st-key-card_hist {
@@ -435,10 +465,13 @@ def plata(v: float) -> str:
 
 def corto(v: float) -> str:
     if v >= 1_000_000:
-        return f"{v / 1_000_000:.1f}M"
+        millones = f"{v / 1_000_000:.1f}".replace(".", ",")
+        if millones.endswith(",0"):
+            millones = millones[:-2]
+        return f"$ {millones}M"
     if v >= 1000:
-        return f"{v / 1000:.0f}k"
-    return str(int(v))
+        return f"$ {v / 1000:.0f}mil"
+    return plata(v)
 
 
 def fecha_txt(d: date | None) -> str:
@@ -707,6 +740,26 @@ def cargar_asistencias_desde_db() -> tuple[set, set]:
         print(f"Error al cargar asistencias: {e}")
     return presentes, ausentes
 
+
+def cargar_asistencias_archivadas_desde_db() -> tuple[list[dict], str | None]:
+    try:
+        response = (
+            cliente_supabase()
+            .table("Asistencia_actividad_historica")
+            .select(
+                "actividad_id, participante_id_historico, participante_nombre, "
+                "participante_rol, asistio"
+            )
+            .order("actividad_id")
+            .order("participante_nombre")
+            .execute()
+        )
+        return response.data or [], None
+    except Exception as exc:
+        print(f"Error al cargar asistencias históricas: {exc}")
+        return [], str(exc)
+
+
 def guardar_asistencia_en_db(actividad_id: int, participante_id: int, asistio: bool) -> bool:
     try:
         data = {"actividad_id": actividad_id, "participante_id": participante_id, "asistio": asistio}
@@ -728,7 +781,8 @@ def borrar_asistencia_db(actividad_id: int, participante_id: int) -> bool:
 def iniciar_datos() -> None:
     """Inicializa datos desde Supabase."""
     requeridos = (
-        "participantes", "actividades", "asistencias", "ausencias", "pagos", "membresias",
+        "participantes", "actividades", "asistencias", "ausencias",
+        "asistencias_archivadas", "asistencias_archivadas_error", "pagos", "membresias",
         "pagos_db_ok", "becas", "becas_db_ok", "donaciones", "donaciones_db_ok",
         "historial_logs",
     )
@@ -762,6 +816,9 @@ def iniciar_datos() -> None:
     
     # 3. Asistencias
     s.asistencias, s.ausencias = cargar_asistencias_desde_db()
+    s.asistencias_archivadas, s.asistencias_archivadas_error = (
+        cargar_asistencias_archivadas_desde_db()
+    )
     
     # 4. Pagos persistidos; si falla la carga, se bloquean escrituras hasta reintentar.
     try:
@@ -872,9 +929,31 @@ def eliminar_participante(pid: int) -> str | None:
     nombre = p["nombre"]
     ruta_carta = p.get("url_carta_compromiso")
     inicio_eliminacion = datetime.now(timezone.utc)
+    actividades_por_id = {actividad["id"]: actividad for actividad in s.actividades}
+    marcas_locales = [
+        {
+            "actividad_id": aid,
+            "participante_id_historico": pid,
+            "participante_nombre": nombre,
+            "participante_rol": p["rol"],
+            "asistio": True,
+        }
+        for aid, participante_id in s.asistencias
+        if participante_id == pid and aid in actividades_por_id
+    ] + [
+        {
+            "actividad_id": aid,
+            "participante_id_historico": pid,
+            "participante_nombre": nombre,
+            "participante_rol": p["rol"],
+            "asistio": False,
+        }
+        for aid, participante_id in s.ausencias
+        if participante_id == pid and aid in actividades_por_id
+    ]
 
     cliente_supabase().rpc(
-        "eliminar_participante_conservar_pagos",
+        "eliminar_participante_conservar_historial",
         {"p_participante_id": pid},
     ).execute()
 
@@ -891,21 +970,38 @@ def eliminar_participante(pid: int) -> str | None:
 
     s.participantes = [persona for persona in s.participantes if persona["id"] != pid]
     s.becas = [beca for beca in s.becas if beca["participante_id"] != pid]
-    s.asistencias = {(aid, participante_id) for aid, participante_id in s.asistencias
-                     if participante_id != pid}
-    s.ausencias = {(aid, participante_id) for aid, participante_id in s.ausencias
-                   if participante_id != pid}
+    s.asistencias = {marca for marca in s.asistencias if marca[1] != pid}
+    s.ausencias = {marca for marca in s.ausencias if marca[1] != pid}
+    asistencias_archivadas_previas = s.asistencias_archivadas
+    s.asistencias_archivadas, error_archivo = cargar_asistencias_archivadas_desde_db()
+    s.asistencias_archivadas_error = error_archivo
+    if error_archivo:
+        historicas = {
+            (registro["actividad_id"], registro["participante_id_historico"]): registro
+            for registro in asistencias_archivadas_previas
+        }
+        historicas.update({
+            (registro["actividad_id"], registro["participante_id_historico"]): registro
+            for registro in marcas_locales
+        })
+        s.asistencias_archivadas = list(historicas.values())
     s.pagos = [
-        {**pago, "participante_id": None} if pago["participante_id"] == pid else pago
+        {**pago, "participante_id": None} if pago.get("participante_id") == pid else pago
         for pago in s.pagos
     ]
     s.membresias.pop(pid, None)
     s.setdefault("cartas_inaccesibles", set()).discard(pid)
     registrar_log(
         "Eliminación de participante",
-        f"Se eliminó a {nombre}; los pagos históricos se conservaron.",
+        f"Se eliminó a {nombre}; los pagos históricos y las asistencias se conservaron.",
         evitar_duplicado_desde=inicio_eliminacion,
     )
+    if error_archivo:
+        mensaje = (
+            "La participante se eliminó y la asistencia quedó archivada en Supabase, "
+            f"pero no se pudo actualizar su vista local: {error_archivo}"
+        )
+        advertencia = f"{advertencia} {mensaje}" if advertencia else mensaje
     return advertencia
 
 
@@ -1379,8 +1475,9 @@ def asistencia_promedio(actividades: list[dict] | None = None) -> int:
 
 def excel_asistencia(acts: list[dict]) -> bytes:
     filas = []
+    s = st.session_state
     for a in sorted(acts, key=lambda x: x["fecha"]):
-        for p in st.session_state.participantes:
+        for p in s.participantes:
             m = marca(a["id"], p["id"])
             if m != "sin marcar" or estado_participante(p["estado"], estado_pago(p)) == "Activa":
                 filas.append([
@@ -1393,6 +1490,13 @@ def excel_asistencia(acts: list[dict]) -> bytes:
                     p["rol"],
                     {"presente": "Presente", "ausente": "Ausente", "sin marcar": "Sin marcar"}[m],
                 ])
+        filas.extend(
+            filas_asistencia_archivada(
+                a,
+                periodo_de_actividad(a),
+                s.get("asistencias_archivadas", []),
+            )
+        )
     return crear_excel_asistencia(filas)
 
 
@@ -1499,7 +1603,11 @@ def guardar_carta_participante(pid: int, archivo, nombre_participante: str | Non
                       "upsert": "false"},
     )
     p = next((x for x in st.session_state.participantes if x["id"] == pid), None)
-    ruta_anterior = p.get("url_carta_compromiso") if p else None
+    ruta_anterior = (
+        p.get("url_carta_compromiso")
+        if p and pid not in st.session_state.get("cartas_inaccesibles", set())
+        else None
+    )
     try:
         respuesta = cliente_supabase().table("Participantes").update(
             {"url_carta_compromiso": ruta}
@@ -1555,6 +1663,45 @@ def tiene_carta_para_ver(p: dict) -> bool:
     return bool(ruta and pid not in st.session_state.get("cartas_inaccesibles", set()))
 
 
+def verificar_cartas_participantes(participantes: list[dict]) -> list[str]:
+    s = st.session_state
+    verificadas = s.setdefault("_cartas_verificadas", set())
+    inaccesibles = s.setdefault("cartas_inaccesibles", set())
+    pendientes = [
+        p for p in participantes
+        if p.get("url_carta_compromiso")
+        and (p["id"], p["url_carta_compromiso"]) not in verificadas
+    ]
+    if not pendientes:
+        return []
+
+    try:
+        almacenamiento = cliente_supabase().storage.from_(SUPABASE_LETTERS_BUCKET)
+    except Exception as exc:
+        return [f"No se pudo acceder al almacenamiento de cartas ({exc})"]
+
+    def limpiar_ruta(pid: int, ruta: str) -> None:
+        respuesta = (
+            cliente_supabase()
+            .table("Participantes")
+            .update({"url_carta_compromiso": None})
+            .eq("id", pid)
+            .eq("url_carta_compromiso", ruta)
+            .select("id")
+            .execute()
+        )
+        if not respuesta.data:
+            raise RuntimeError("Supabase no confirmó la limpieza de la ruta de la carta.")
+
+    return verificar_cartas_estado(
+        pendientes,
+        verificadas,
+        inaccesibles,
+        almacenamiento,
+        limpiar_ruta,
+    )
+
+
 @st.dialog("Comprobante de pago")
 def dialogo_ver(pid: int) -> None:
     c = ultimo_comprobante(pid)
@@ -1602,12 +1749,42 @@ def dialogo_ver_carta(pid: int) -> None:
         else:
             contenido, nombre = p["carta"], p["carta_nombre"]
         mostrar_archivo(nombre, contenido, "Descargar carta")
-    except Exception:
-        st.session_state.setdefault("cartas_inaccesibles", set()).add(pid)
-        st.session_state["flash"] = (
-            f"No se pudo abrir la carta de {p['nombre']}; puedes subirla nuevamente."
+    except Exception as exc:
+        if ruta and es_carta_no_encontrada(exc):
+            try:
+                respuesta = (
+                    cliente_supabase()
+                    .table("Participantes")
+                    .update({"url_carta_compromiso": None})
+                    .eq("id", pid)
+                    .eq("url_carta_compromiso", ruta)
+                    .select("id")
+                    .execute()
+                )
+                if not respuesta.data:
+                    raise RuntimeError(
+                        "Supabase no confirmó la limpieza de la ruta de la carta."
+                    )
+            except Exception as error_actualizacion:
+                st.error(
+                    f"No se encontró el archivo de {p['nombre']}, pero no se pudo "
+                    f"actualizar su registro en Supabase: {error_actualizacion}"
+                )
+                return
+
+            p["url_carta_compromiso"] = None
+            p["carta_nombre"] = None
+            p["carta"] = None
+            st.session_state.setdefault("cartas_inaccesibles", set()).discard(pid)
+            st.session_state["flash"] = (
+                f"No se encontró la carta de {p['nombre']}. Ahora puedes subirla nuevamente."
+            )
+            st.rerun()
+
+        st.error(
+            f"No se pudo abrir la carta de {p['nombre']}. No se modificó su registro; "
+            f"puedes volver a intentar. Detalle: {exc}"
         )
-        st.rerun()
 
 
 @st.dialog("Subir carta de compromiso")
@@ -1819,8 +1996,8 @@ def dialogo_revocar(pid: int) -> None:
 def dialogo_eliminar_participante(pid: int) -> None:
     p = participante(pid)
     st.warning(
-        f"Se eliminará permanentemente a {p['nombre']}, junto con sus becas y asistencias. "
-        "Los pagos históricos y sus comprobantes se conservarán para no alterar los ingresos."
+        f"Se eliminará permanentemente a {p['nombre']} y sus becas. "
+        "Sus marcas de asistencia y pagos históricos se conservarán como registros históricos."
     )
     st.caption(
         "La participante ya no aparecerá en la lista. Para incorporarla nuevamente, "
@@ -1834,23 +2011,27 @@ def dialogo_eliminar_participante(pid: int) -> None:
             st.error(f"No se pudo eliminar a la participante: {detalle}")
             if "PGRST202" in detalle or "schema cache" in detalle.casefold():
                 st.info(
-                    "Supabase aún no reconoce la función RPC. En el SQL Editor ejecuta "
-                    "`NOTIFY pgrst, 'reload schema';`, espera unos segundos y vuelve a intentar."
+                    "Supabase aún no reconoce la función necesaria para conservar las "
+                    "asistencias. Ejecuta en el SQL Editor la migración "
+                    "`supabase/migrations/20261211000000_conservar_asistencia_al_eliminar_participante.sql` "
+                    "y vuelve a intentar."
                 )
             elif "23503" in detalle or "foreign key constraint" in detalle.casefold():
                 st.info(
-                    "La relación de Pagos aún bloquea la eliminación. Ejecuta completa en "
-                    "Supabase la migración "
-                    "`supabase/migrations/20261205230000_delete_participantes_conservar_pagos.sql` "
-                    "para conservar los pagos y permitir desvincularlos."
+                    "Hay una relación de la base de datos que bloquea la eliminación. "
+                    "Ejecuta en Supabase la migración "
+                    "`supabase/migrations/20261211000000_conservar_asistencia_al_eliminar_participante.sql`."
                 )
             else:
                 st.info(
                     "Verifica que se haya aplicado en Supabase la migración "
-                    "`supabase/migrations/20261205230000_delete_participantes_conservar_pagos.sql`."
+                    "`supabase/migrations/20261211000000_conservar_asistencia_al_eliminar_participante.sql`."
                 )
         else:
-            mensaje = f"{p['nombre']} fue eliminada. Los pagos históricos se conservaron."
+            mensaje = (
+                f"{p['nombre']} fue eliminada. Sus pagos y asistencias históricas "
+                "se conservaron."
+            )
             if advertencia:
                 mensaje = f"{mensaje} {advertencia}"
             st.session_state.flash = mensaje
@@ -2222,6 +2403,19 @@ def pagina_participantes() -> None:
                 or consulta in (p.get("telefono") or "").casefold()
             )
         ]
+        avisos_verificacion_cartas = verificar_cartas_participantes(P)
+        if avisos_verificacion_cartas:
+            st.warning(
+                "No se pudieron verificar algunas cartas guardadas; sus registros no se cambiaron."
+            )
+            with st.expander("Ver detalles de verificación"):
+                st.write(avisos_verificacion_cartas)
+            if st.button(
+                "Reintentar verificación de cartas",
+                key="btn_reintentar_verificacion_cartas",
+            ):
+                s["_cartas_verificadas"] = set()
+                st.rerun()
         cartas_accesibles = {
             p["id"]: tiene_carta_para_ver(p)
             for p in lista
@@ -2406,7 +2600,7 @@ def pagina_pagos() -> None:
                 s.pagos_db_ok, s.pagos_db_error = True, None
                 st.rerun()
 
-    b1, b2, b3, _ = st.columns([1, 1, 1.1, 2])
+    b1, b2, b3, b4, _ = st.columns([1, 1, 1.25, 1.2, 0.55])
     if b1.button("+ Registrar pago", key="btn_nuevo_pago", width="stretch", disabled=not s.pagos_db_ok):
         dialogo_pago()
     if b2.button(
@@ -2416,6 +2610,28 @@ def pagina_pagos() -> None:
         dialogo_donacion()
     if b3.button("Historial financiero", key="btn_hist_fin", width="stretch", disabled=not s.pagos_db_ok):
         dialogo_historial_fin()
+    b4.download_button(
+        "Exportar CSV",
+        data=crear_excel_historial_financiero(
+            filas_historial_financiero(
+                s.pagos,
+                s.donaciones,
+                nombre_participante_pago,
+                fecha_txt,
+                plata,
+            )
+        ),
+        file_name=f"historial_financiero_{h.isoformat()}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="dl_historial_fin_csv",
+        width="stretch",
+        disabled=(
+            not s.pagos_db_ok
+            or not s.donaciones_db_ok
+            or not (s.pagos or s.donaciones)
+        ),
+        help="Descarga los pagos y donaciones mostrados en el historial financiero.",
+    )
 
     cuenta = {e: sum(f["estado"] == e for f in filas) for e in ESTADOS}
     for col, m in zip(st.columns(5), [("clock", "Pendientes", str(cuenta["Pendiente"]), "sin pagos registrados"),
@@ -2463,8 +2679,29 @@ def pagina_asistencia() -> None:
     hero("Asistencia", "Control de asistencia", "Marca a cada participante por actividad con un clic.",
          [("Actividades", len(acts_periodo)),
           ("Asistencia del período", f"{asistencia_promedio(acts_periodo)}%")])
+    if s.get("asistencias_archivadas_error"):
+        error_archivo = str(s["asistencias_archivadas_error"])
+        if "PGRST205" in error_archivo or "Could not find the table" in error_archivo:
+            st.warning(
+                "Falta habilitar el historial de asistencia en Supabase. Ejecuta en el "
+                "SQL Editor la migración "
+                "`supabase/migrations/20261211000000_conservar_asistencia_al_eliminar_participante.sql`. "
+                "Luego vuelve a intentar. No se han eliminado las marcas de asistencia."
+            )
+        else:
+            st.warning(
+                "No se pudieron cargar las marcas históricas. Verifica los permisos de "
+                "Supabase y vuelve a intentar."
+            )
+        with st.expander("Ver detalle técnico"):
+            st.code(error_archivo)
+        if st.button("Reintentar carga del historial de asistencia", key="btn_reintentar_asistencia_historica"):
+            s.asistencias_archivadas, s.asistencias_archivadas_error = (
+                cargar_asistencias_archivadas_desde_db()
+            )
+            st.rerun()
 
-    c1, c2, c_periodo, c3, c4, c5 = st.columns(
+    c1, c2, c_periodo, c_editar, c_eliminar, c_export = st.columns(
         [1.1, 1.15, 1.05, 1.1, 1.15, 1.15], vertical_alignment="center"
     )
     if c1.button("+ Nueva actividad", key="btn_nueva_actividad", width="stretch"):
@@ -2486,17 +2723,9 @@ def pagina_asistencia() -> None:
         on_change=guardar_periodo_asistencia_seleccionado,
         label_visibility="collapsed",
     )
-    c3.download_button(
-        "Exportar Excel",
-        excel_asistencia(acts_periodo),
-        file_name="asistencia.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        key="btn_exportar_asistencia",
-        width="stretch",
-    )
-    if c4.button("Editar actividad", key="btn_editar_actividad", width="stretch", disabled=not acts_all):
+    if c_editar.button("Editar actividad", key="btn_editar_actividad", width="stretch", disabled=not acts_all):
         dialogo_editar_actividad()
-    if c5.button(
+    if c_eliminar.button(
         "Eliminar actividad",
         key="btn_abrir_eliminar_actividad",
         width="stretch",
@@ -2504,6 +2733,14 @@ def pagina_asistencia() -> None:
         help="Elimina una actividad del período seleccionado y sus marcas de asistencia.",
     ):
         dialogo_eliminar_actividad(acts_periodo)
+    c_export.download_button(
+        "Exportar CSV",
+        excel_asistencia(acts_periodo),
+        file_name="asistencia.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="btn_exportar_asistencia",
+        width="stretch",
+    )
     if not acts_all:
         st.info("Primero crea una actividad para generar una columna de fecha.")
         return
@@ -2511,6 +2748,20 @@ def pagina_asistencia() -> None:
         st.info(f"No hay actividades para el período {periodo_seleccionado}.")
         return
     visibles = acts_periodo if n is None else acts_periodo[-n:]
+    asistencias_archivadas_por_id = {}
+    ids_actividades_visibles = {actividad["id"] for actividad in visibles}
+    for registro in s.get("asistencias_archivadas", []):
+        if registro["actividad_id"] not in ids_actividades_visibles:
+            continue
+        participante_historico = asistencias_archivadas_por_id.setdefault(
+            registro["participante_id_historico"],
+            {
+                "nombre": registro["participante_nombre"],
+                "rol": registro.get("participante_rol") or "",
+                "marcas": {},
+            },
+        )
+        participante_historico["marcas"][registro["actividad_id"]] = registro["asistio"]
     actividades_validas = {
         p["id"]: {
             actividad["id"]
@@ -2524,7 +2775,10 @@ def pagina_asistencia() -> None:
     }
     widths = [2.4] + [1] * len(visibles)
     with st.container(key="card_asis"):
-        st.caption("Los círculos grises indican actividades anteriores al ingreso de la participante y no se pueden marcar.")
+        st.caption(
+            "Los círculos grises indican actividades anteriores al ingreso y no se pueden marcar. "
+            "Las marcas de participantes eliminadas aparecen como registros históricos y no se pueden editar."
+        )
         header = st.columns(widths, vertical_alignment="center")
         celda(header[0], '<div class="att-head">Participante</div>')
         for col, a in zip(header[1:], visibles):
@@ -2548,12 +2802,41 @@ def pagina_asistencia() -> None:
                 pref, lbl = {"presente": ("attp", "✓"), "ausente": ("atta", "✕"), "sin marcar": ("attn", "\u00a0")}[m]
                 col.button(lbl, key=f"{pref}_{a['id']}_{p['id']}", on_click=ciclar_asistencia, args=(a["id"], p["id"]))
             sep()
+        for id_historico, registro in sorted(
+            asistencias_archivadas_por_id.items(),
+            key=lambda item: item[1]["nombre"].casefold(),
+        ):
+            cols = st.columns(widths, vertical_alignment="center")
+            celda(
+                cols[0],
+                f'<div style="font-weight:700;padding:6px 0;font-size:14px">{escape(registro["nombre"])}'
+                f'<div class="muted" style="font-weight:400">{escape(registro["rol"])} · '
+                "Participante eliminada · Registro histórico</div></div>",
+            )
+            for col, a in zip(cols[1:], visibles):
+                asistio = registro["marcas"].get(a["id"])
+                if asistio is None:
+                    continue
+                clase, simbolo = ("present", "✓") if asistio else ("absent", "✕")
+                col.markdown(
+                    f'<div class="att-archived-mark {clase}">{simbolo}</div>',
+                    unsafe_allow_html=True,
+                )
+            sep()
         pie = st.columns(widths, vertical_alignment="center")
         celda(pie[0], '<div class="att-head" style="padding:8px 0">Presentes</div>')
         for col, a in zip(pie[1:], visibles):
             elegibles = [p for p in s.participantes if a["id"] in actividades_validas[p["id"]]]
-            pres = sum(marca(a["id"], p["id"]) == "presente" for p in elegibles)
-            celda(col, f'<div class="att-title">{pres} / {len(elegibles)}</div>')
+            historicos = [
+                registro
+                for registro in s.get("asistencias_archivadas", [])
+                if registro["actividad_id"] == a["id"]
+            ]
+            pres = (
+                sum(marca(a["id"], p["id"]) == "presente" for p in elegibles)
+                + sum(registro["asistio"] for registro in historicos)
+            )
+            celda(col, f'<div class="att-title">{pres} / {len(elegibles) + len(historicos)}</div>')
 
 
 def formulario_beca() -> None:
