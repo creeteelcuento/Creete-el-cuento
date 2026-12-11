@@ -25,7 +25,14 @@ from supabase_auth.errors import AuthApiError, AuthRetryableError
 from dotenv import load_dotenv
 import streamlit as st
 from auth_supabase import iniciar_sesion as iniciar_sesion_supabase
-from asistencia_export import crear_excel_asistencia, filas_asistencia_archivada
+import asistencia_export
+if (
+    not hasattr(asistencia_export, "crear_excel_asistencia")
+    or not hasattr(asistencia_export, "filas_asistencia_archivada")
+):
+    asistencia_export = importlib.reload(asistencia_export)
+crear_excel_asistencia = asistencia_export.crear_excel_asistencia
+filas_asistencia_archivada = asistencia_export.filas_asistencia_archivada
 import cartas_estado
 if not hasattr(cartas_estado, "verificar_cartas_participantes"):
     cartas_estado = importlib.reload(cartas_estado)
