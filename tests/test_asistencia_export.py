@@ -4,10 +4,44 @@ from io import BytesIO
 
 from openpyxl import load_workbook
 
-from src.asistencia_export import crear_excel_asistencia
+from src.asistencia_export import crear_excel_asistencia, filas_asistencia_archivada
 
 
 class AsistenciaExportTest(unittest.TestCase):
+    def test_incluye_marcas_archivadas_en_la_exportacion_de_actividad(self):
+        actividad = {
+            "id": 8,
+            "fecha": date(2026, 11, 2),
+            "tipo": "Charla",
+            "nombre": "Sobre marketing",
+            "modalidad": "Online",
+        }
+        archivadas = filas_asistencia_archivada(
+            actividad,
+            "2026",
+            [{
+                "actividad_id": 8,
+                "participante_id_historico": 12,
+                "participante_nombre": "María González",
+                "participante_rol": "Emprendedora",
+                "asistio": True,
+            }],
+        )
+
+        self.assertEqual(
+            archivadas,
+            [[
+                date(2026, 11, 2),
+                "2026",
+                "Charla",
+                "Sobre marketing",
+                "Online",
+                "María González",
+                "Emprendedora",
+                "Presente",
+            ]],
+        )
+
     def test_crea_excel_formateado_con_fecha_y_filtros(self):
         archivo = crear_excel_asistencia([[
             date(2026, 11, 2),

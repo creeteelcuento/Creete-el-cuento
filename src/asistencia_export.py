@@ -22,6 +22,28 @@ CABECERAS = [
 ANCHOS_COLUMNAS = [14, 12, 18, 32, 18, 26, 24, 16]
 
 
+def filas_asistencia_archivada(
+    actividad: dict[str, Any],
+    periodo: str,
+    registros: list[dict[str, Any]],
+) -> list[list[Any]]:
+    filas = []
+    for registro in registros:
+        if registro["actividad_id"] != actividad["id"]:
+            continue
+        filas.append([
+            actividad["fecha"],
+            periodo,
+            actividad["tipo"],
+            actividad["nombre"],
+            actividad["modalidad"],
+            registro["participante_nombre"],
+            registro.get("participante_rol") or "",
+            "Presente" if registro["asistio"] else "Ausente",
+        ])
+    return filas
+
+
 def crear_excel_asistencia(filas: list[list[Any]]) -> bytes:
     libro = Workbook()
     hoja = libro.active
