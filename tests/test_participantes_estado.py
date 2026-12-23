@@ -3,8 +3,10 @@ from datetime import date
 
 from src.participantes_estado import (
     actividades_desde_ingreso,
+    etiqueta_vencimiento,
     estado_participante,
     obtener_descripcion_profesional,
+    vencimiento_en_alerta,
 )
 
 
@@ -41,6 +43,48 @@ class ParticipantesEstadoTest(unittest.TestCase):
 
     def test_sin_pago_vigente_conserva_estado_de_proceso(self):
         self.assertEqual(estado_participante("En validación de perfil", "Pendiente"), "En validación de perfil")
+
+    def test_vencimiento_proximo_se_marca_en_alerta(self):
+        self.assertTrue(
+            vencimiento_en_alerta(
+                date(2026, 12, 31),
+                date(2026, 12, 16),
+                15,
+            )
+        )
+
+    def test_vencimiento_pasado_se_mantiene_en_alerta(self):
+        self.assertTrue(
+            vencimiento_en_alerta(
+                date(2026, 12, 15),
+                date(2026, 12, 16),
+                15,
+            )
+        )
+
+    def test_vencimiento_fuera_del_plazo_no_se_marca_en_alerta(self):
+        self.assertFalse(
+            vencimiento_en_alerta(
+                date(2027, 1, 1),
+                date(2026, 12, 16),
+                15,
+            )
+        )
+
+    def test_sin_fecha_de_vencimiento_no_se_marca_en_alerta(self):
+        self.assertFalse(vencimiento_en_alerta(None, date(2026, 12, 16), 15))
+
+    def test_etiqueta_vencimiento_distingue_plazo_proximo_de_vencido(self):
+        hoy = date(2026, 12, 23)
+
+        self.assertEqual(
+            etiqueta_vencimiento(date(2027, 1, 1), hoy, 15),
+            "Vence en 9 días",
+        )
+        self.assertEqual(
+            etiqueta_vencimiento(date(2026, 12, 22), hoy, 15),
+            "Vencida",
+        )
 
     def test_actividades_marcadas_consideran_fecha_de_ingreso(self):
         actividades = [

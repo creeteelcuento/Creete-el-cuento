@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 from collections.abc import Callable
+from datetime import date, datetime
 
 
 Configuracion = Callable[[str, str | None], str | None]
@@ -103,6 +104,92 @@ def enviar_recordatorio_membresia(
     return enviar_correo(
         correo,
         "Recordatorio: tu membresía está por vencer",
+        contenido_html,
+        configuracion,
+    )
+
+
+def _plantilla_recordatorio_vencido(
+    nombre: str | None,
+    tipo: str,
+    introduccion: str,
+    mensaje: str,
+    fecha_vencimiento: date | datetime | None,
+) -> str:
+    nombre_seguro = html.escape((nombre or "").strip())
+    saludo = f"Hola {nombre_seguro}," if nombre_seguro else "Hola,"
+    tipo_seguro = html.escape(tipo)
+    fecha_txt = (
+        fecha_vencimiento.strftime("%d/%m/%Y")
+        if isinstance(fecha_vencimiento, (date, datetime))
+        else None
+    )
+    detalle_vencimiento = (
+        f"<br><span style=\"color:#6f6a5a;\">Fecha de vencimiento: {fecha_txt}</span>"
+        if fecha_txt
+        else ""
+    )
+    return f"""
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#211b0d;background:#ffffff;border:1px solid #eee8d6;">
+      <div style="background:#1a1a1a;color:#d4af37;padding:20px;text-align:center;">
+        <h2 style="margin:0;font-size:22px;">Créete el Cuento</h2>
+      </div>
+      <div style="padding:24px;line-height:1.6;">
+        <h3 style="margin:0 0 16px;color:#211b0d;">{saludo}</h3>
+        <p style="margin:0 0 16px;">{html.escape(introduccion)}</p>
+        <div style="background:#fff1ef;padding:15px 16px;border-left:4px solid #d98282;margin:20px 0;">
+          <strong style="color:#8a1c14;">Estado de la {tipo_seguro}: Vencida</strong>{detalle_vencimiento}
+        </div>
+        <p style="margin:0 0 16px;">{html.escape(mensaje)}</p>
+        <p style="color:#777;font-size:12px;font-style:italic;margin:22px 0 14px;">Este es un mensaje informativo. Para renovar o resolver dudas, contacta al equipo de Créete el Cuento.</p>
+        <hr style="border:0;border-top:1px solid #eee;margin:20px 0 12px;">
+        <p style="color:#777;font-size:12px;margin:0;">Equipo Créete el Cuento</p>
+      </div>
+    </div>
+    """
+
+
+def enviar_recordatorio_membresia_vencida(
+    correo: str,
+    configuracion: Configuracion | None = None,
+    *,
+    nombre: str | None = None,
+    fecha_vencimiento: date | datetime | None = None,
+) -> tuple[bool, str]:
+    """Envía el aviso correspondiente a una membresía vencida."""
+    contenido_html = _plantilla_recordatorio_vencido(
+        nombre,
+        "membresía",
+        "Te informamos que tu membresía en Créete el Cuento ya venció.",
+        "Si deseas renovarla y continuar participando en la comunidad, ponte en contacto con nuestro equipo para coordinar los siguientes pasos. Si no recibimos respuesta, tu participación podrá ser cerrada.",
+        fecha_vencimiento,
+    )
+    return enviar_correo(
+        correo,
+        "Aviso: su membresía está vencida",
+        contenido_html,
+        configuracion,
+    )
+
+
+def enviar_recordatorio_beca_vencida(
+    correo: str,
+    configuracion: Configuracion | None = None,
+    *,
+    nombre: str | None = None,
+    fecha_vencimiento: date | datetime | None = None,
+) -> tuple[bool, str]:
+    """Envía el aviso correspondiente a una beca vencida."""
+    contenido_html = _plantilla_recordatorio_vencido(
+        nombre,
+        "beca",
+        "Te informamos que tu beca en Créete el Cuento ya venció.",
+        "Si deseas continuar participando, puedes integrarte pagando una membresía. Contacta con nuestro equipo para conocer los pasos.",
+        fecha_vencimiento,
+    )
+    return enviar_correo(
+        correo,
+        "Aviso: su beca está vencida",
         contenido_html,
         configuracion,
     )

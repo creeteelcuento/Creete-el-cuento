@@ -7,8 +7,8 @@ Funcionales
 | **Número** | **Requerimiento** | **Prioridad** | **Estado** |
 | RF-01 | El sistema debe mostrar un panel general una bienvenida del “usuario verificado” con su nombre vinculado. Se mostrará también con métricas clave: total de participantes activas, membresías por vencer (próximos 15 días), membresías vencidas, asistencia promedio del año, becas activas (y revocadas), e ingresos del mes desglosados en membresías y donaciones | Alta | Validado |
 | RF-02 | El sistema debe mostrar un gráfico de ingresos de los últimos 6 meses diferenciado por membresías y donaciones en pesos chilenos (CLP) con valores específicos por mes | Alta | Validado |
-| RF-03 | El sistema debe mostrar una lista de membresías por vencer (con 15 días o menos) con el nombre del participante y los días restantes, con un botón “Enviar recordatorio” para poder enviarle una alerta por el correo registrado. Incluyendo recibir una copia al correo con el cual se registró la página | Alta | Validado |
-| RF-04 | El sistema debe mostrar una lista de becas por terminar (con 15 días o menos) con el nombre del participante y los días restantes, con un botón “Generar notificación” para alertar sobre la finalización por el correo registrado. Incluyendo recibir una copia al correo con el cual se registró la página | Media | Validado |
+| RF-03 | El sistema debe mostrar las membresías por vencer (con 15 días o menos) y las vencidas, con nombre y estado claro. El botón “Enviar recordatorio” envía a las próximas a vencer el aviso habitual y a las vencidas el mensaje: “Ya está vencida su membresía. Si no se contacta con la comunidad, será eliminada.” | Alta | Validado |
+| RF-04 | El sistema debe mostrar las becas con término dentro de los próximos 15 días y las vencidas. Las becas revocadas conservan su estado y se identifican como revocadas, mostrando el plazo original restante cuando corresponda. Para una beca vencida sin membresía posterior, el aviso por correo debe decir únicamente: “Ya está vencida su beca. Si usted gusta, puede integrarse pagando una membresía. Contacte con la comunidad.” | Media | Validado |
 
 | Módulo 2: Registro |  |  |  |
 | :---: | ----- | ----- | ----- |
@@ -24,8 +24,8 @@ Funcionales
 | :---: | ----- | ----- | ----- |
 | **Número** | **Requerimiento** | **Prioridad** | **Estado** |
 | RF-11 | El sistema debe mostrar un header con métricas del módulo: total de participantes registradas, participantes activas, membresías por vencer y cartas de compromiso pendientes. | Media | Validado |
-| RF-12 | El sistema debe mostrar las participantes en formato de tarjetas individuales, donde cada tarjeta muestre: nombre completo, badge con el rol, botones "Editar" y "Eliminar", estado (Activa/Inactiva), correo electrónico, teléfono, país, fechas de inicio/vencimiento de membresía, motivo de la beca (si aplica), también el caso del motivo de la revocación de la beca (si aplica), y descripción profesional | Alta | Validado |
-| RF-13 | El sistema debe mostrar una alerta visual roja en la tarjeta cuando la membresía esté por vencer (ej: "Vence en 15 días" con fondo rojo)  | Alta | Validado |
+| RF-12 | El sistema debe mostrar las participantes en formato de tarjetas individuales, donde cada tarjeta muestre: nombre completo, rol, botones "Editar" y "Eliminar", estado, correo electrónico, teléfono, país y fechas de inicio y vencimiento de membresía o beca. Participantes con beca inactiva en el rol Becada o membresía vencida conservan su rol, muestran la etiqueta "Inactiva" y una tarjeta gris. Un registro histórico de beca no debe inactivar a quien cambió a otro rol y tiene una membresía vigente. También se muestra el motivo de beca o revocación (si aplica) y la descripción profesional | Alta | Validado |
+| RF-13 | El sistema debe mostrar una alerta visual roja en la fecha de vencimiento cuando falten 15 días o menos, y mantenerla para vencimientos ya pasados | Alta | Validado |
 | RF-14 | El sistema debe permitir buscar participantes por nombre o correo electrónico mediante un campo de búsqueda.  | Media | Validado |
 | RF-15 | El sistema debe permitir filtrar las participantes por rol mediante un selector desplegable | Media | Validado |
 | RF-16 | El sistema debe permitir exportar el listado de participantes en formato CSV mediante un botón "Exportar CSV" | Alta | Validado |
@@ -38,7 +38,7 @@ Funcionales
 | **Número** | **Requerimiento** | **Prioridad** | **Estado** |
 | RF-20 | El sistema debe registrar automáticamente  la fecha de inicio de la membresía al confirmar el pago y calcular la fecha de vencimiento  | Alta | Validado |
 | RF-21 | El sistema debe generar una alerta automáticamente cuando faltan 15 días o menos para el vencimiento de una membresía, mostrando un aviso en el panel. | Alta | Validado |
-| RF-22 | El sistema debe permitir el registro el estado de pago de cada participante con los siguientes estados: Pendiente, Al día, Por vencer, Vencida y Becada (exenta) | Alta | Validado |
+| RF-22 | El sistema debe mostrar el estado de pago de cada participante: Pendiente, Pagado, Por vencer, Vencido o Becado (exento). Si una beca formal terminó y no existe una membresía posterior, debe mostrar su período y estado Vencido. Si la participante cambia a otro rol, el estado y las fechas deben corresponder a su membresía actual, sin aplicar exenciones ni vencimientos de la beca histórica | Alta | Validado |
 | RF-23 | El sistema debe permitir registrar manualmente un pago mediante un modal que capture: participante (con rol), monto, método de pago (Transferencia), fecha de pago, duración de la membresía (meses), y comprobante (PNG, JPG, PDF, máximo 200MB  | Alta | Validado |
 | RF-24 | El sistema debe permitir registrar donaciones mediante un modal que capture: nombre del donante/institución, monto donado, fecha de donación, y comprobante opcional (PNG, JPG, PDF, máximo 200MB)  | Alta  | Validado |
 | RF-25 | El sistema debe mostrar un header con métricas: ingresos del mes y donaciones del mes separados | Alta | Validado |

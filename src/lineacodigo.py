@@ -49,8 +49,31 @@ crear_excel_historial_financiero = finanzas_export.crear_excel_historial_financi
 filas_historial_financiero = finanzas_export.filas_historial_financiero
 from historial_export import crear_excel_historial
 import enviar_correos
-enviar_correos = importlib.reload(enviar_correos)
-from becas_estado import actividades_de_beca, beca_vigente, becas_para_listado, fechas_pago
+_version_enviar_correos = Path(enviar_correos.__file__).stat().st_mtime_ns
+if st.session_state.get("_version_enviar_correos") != _version_enviar_correos:
+    enviar_correos = importlib.reload(enviar_correos)
+    st.session_state["_version_enviar_correos"] = Path(enviar_correos.__file__).stat().st_mtime_ns
+import becas_estado
+if not all(
+    hasattr(becas_estado, nombre)
+    for nombre in (
+        "actividades_de_beca",
+        "beca_en_alerta_o_vencida",
+        "beca_inactiva",
+        "beca_vencida",
+        "beca_vigente",
+        "becas_para_listado",
+        "fechas_pago",
+    )
+):
+    becas_estado = importlib.reload(becas_estado)
+actividades_de_beca = becas_estado.actividades_de_beca
+beca_en_alerta_o_vencida = becas_estado.beca_en_alerta_o_vencida
+beca_inactiva = becas_estado.beca_inactiva
+beca_vencida = becas_estado.beca_vencida
+beca_vigente = becas_estado.beca_vigente
+becas_para_listado = becas_estado.becas_para_listado
+fechas_pago = becas_estado.fechas_pago
 from becas_supabase import (
     cargar_becas as cargar_becas_db,
     guardar_beca as guardar_beca_db,
@@ -66,11 +89,22 @@ if not hasattr(historial_supabase, "fusionar_logs_locales"):
 fusionar_logs_locales = historial_supabase.fusionar_logs_locales
 guardar_accion_historial = historial_supabase.guardar_accion
 import participantes_estado
-if not hasattr(participantes_estado, "actividades_desde_ingreso"):
+if not all(
+    hasattr(participantes_estado, nombre)
+    for nombre in (
+        "actividades_desde_ingreso",
+        "etiqueta_vencimiento",
+        "estado_participante",
+        "obtener_descripcion_profesional",
+        "vencimiento_en_alerta",
+    )
+):
     participantes_estado = importlib.reload(participantes_estado)
 actividades_desde_ingreso = participantes_estado.actividades_desde_ingreso
 estado_participante = participantes_estado.estado_participante
 obtener_descripcion_profesional = participantes_estado.obtener_descripcion_profesional
+vencimiento_en_alerta = participantes_estado.vencimiento_en_alerta
+formatear_etiqueta_vencimiento = participantes_estado.etiqueta_vencimiento
 import participantes_export
 if not hasattr(participantes_export, "crear_excel_participantes"):
     participantes_export = importlib.reload(participantes_export)
@@ -242,8 +276,13 @@ section[data-testid="stSidebar"] [class*="st-key-nav_"] button[data-testid="stBa
 
 /* Tarjetas */
 [class*="st-key-card_"] {background:#fff; border:1px solid @LINE; border-top:3px solid @GOLD2; border-radius:18px; padding:20px 22px; box-shadow:0 6px 18px rgba(70,52,0,.06); gap:.6rem; min-width:0; max-width:100%;}.sub {font-weight:700; font-size:15px; margin-bottom:2px;}
-[class*="st-key-card_participante_"] {min-height:320px; transition:box-shadow .18s ease, transform .18s ease;}
+[class*="st-key-card_participante_"] {min-height:320px; height:100%; flex:1 1 auto; box-sizing:border-box; transition:box-shadow .18s ease, transform .18s ease;}
 [class*="st-key-card_participante_"]:hover {box-shadow:0 10px 24px rgba(70,52,0,.12); transform:translateY(-2px);}
+[class*="st-key-card_participante_"][class*="_participante_inactivo"] {background:#F1F2F4 !important; border-color:#CDD1D6 !important; border-top-color:#AEB4BC !important;}
+[class*="st-key-card_participante_"][class*="_participante_inactivo"]:hover {box-shadow:0 10px 24px rgba(45,50,58,.12);}
+.st-key-lista_participantes [data-testid="stHorizontalBlock"]:has([class*="st-key-card_participante_"]) {align-items:stretch;}
+.st-key-lista_participantes [data-testid="stHorizontalBlock"]:has([class*="st-key-card_participante_"]) > :is([data-testid="column"], [data-testid="stColumn"]) {display:flex; flex-direction:column;}
+.st-key-lista_participantes [data-testid="stHorizontalBlock"]:has([class*="st-key-card_participante_"]) [data-testid="stVerticalBlock"] {flex:1 1 auto;}
 .desc-vacia {display:flex; align-items:center; min-height:42px; box-sizing:border-box; background:#EDF6FD; border:1px solid #C7DFF1; border-left:4px solid #76A9D1; border-radius:10px; padding:9px 13px; color:#365A75; font-size:13px; font-weight:600; line-height:1.4;}
 .fechas-participante {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:4px 0 2px;}
 .fecha-participante {min-width:0; background:#F5F8FB; border:1px solid #E1E9F0; border-radius:10px; padding:9px 12px;}
@@ -899,12 +938,17 @@ def crear_actividad(
 
 def estado_pago(p: dict) -> str:
     b = beca_actual(p["id"])
-    if beca_vigente(p, b, hoy()):
+    h = hoy()
+    if beca_vigente(p, b, h):
         return "Becado (exento)"
     m = st.session_state.membresias.get(p["id"])
     if not m:
-        return "Pendiente"
-    dias = (m["vencimiento"] - hoy()).days
+        return (
+            "Vencido"
+            if p.get("rol") == "Becada" and b and b["termino"] < h
+            else "Pendiente"
+        )
+    dias = (m["vencimiento"] - h).days
     return "Vencido" if dias < 0 else "Por vencer" if dias <= DIAS_ALERTA else "Pagado"
 
 
@@ -915,7 +959,13 @@ def filas_pagos() -> list[dict]:
         m = st.session_state.membresias.get(p["id"], {})
         b = beca_actual(p["id"])
         inicio, vence = fechas_pago(p, b, m, hoy())
-        filas.append(dict(p=p, estado=est, inicio=inicio, vence=vence))
+        filas.append(dict(
+            p=p,
+            estado=est,
+            inicio=inicio,
+            vence=vence,
+            periodo_beca=bool(p.get("rol") == "Becada" and b and not m),
+        ))
     return filas
 
 
@@ -1111,12 +1161,14 @@ def sincronizar_estado_participantes_beca() -> list[str]:
     s = st.session_state
     errores = []
     for p in s.participantes:
+        if p.get("rol") != "Becada":
+            continue
         beca = beca_actual(p["id"])
         if not beca:
             continue
 
         if beca_vigente(p, beca, hoy()):
-            datos = {"rol": "Becada", "estado": "Activa"}
+            datos = {"estado": "Activa"}
         elif beca.get("estado") == "Revocada":
             datos = {"estado": "Beca revocada"}
         else:
@@ -1348,8 +1400,8 @@ def beca_actual(pid: int) -> dict | None:
     return max(recs, key=lambda b: b["id"]) if recs else None
 
 
-def estado_beca(b: dict) -> str:
-    return "Activa" if beca_vigente({}, b, hoy()) else "Inactiva"
+def estado_beca(b: dict, p: dict) -> str:
+    return "Activa" if beca_vigente(p, b, hoy()) else "Inactiva"
 
 
 def detalle_inactiva(b: dict) -> str:
@@ -1480,7 +1532,7 @@ def asistencia_promedio(actividades: list[dict] | None = None) -> int:
     return round(sum(vals) / len(vals)) if vals else 0
 
 
-def excel_asistencia(acts: list[dict]) -> bytes:
+def filas_excel_asistencia(acts: list[dict]) -> list[list]:
     filas = []
     s = st.session_state
     for a in sorted(acts, key=lambda x: x["fecha"]):
@@ -1504,7 +1556,11 @@ def excel_asistencia(acts: list[dict]) -> bytes:
                 s.get("asistencias_archivadas", []),
             )
         )
-    return crear_excel_asistencia(filas)
+    return filas
+
+
+def excel_asistencia(acts: list[dict]) -> bytes:
+    return crear_excel_asistencia(filas_excel_asistencia(acts))
 
 
 # ───────────────────────────────── DIÁLOGOS ──────────────────────────────────
@@ -2073,9 +2129,13 @@ def pagina_panel() -> None:
     alerta = [
         f for f in filas
         if f["vence"] and f["estado"] != "Becado (exento)"
+        and not f["periodo_beca"]
         and 0 <= (f["vence"] - h).days <= DIAS_ALERTA
     ]
-    vencidas = [f for f in filas if f["estado"] == "Vencido"]
+    vencidas = [
+        f for f in filas
+        if f["estado"] == "Vencido" and not f["periodo_beca"]
+    ]
     por_vencer_total = len(alerta)
     ultimas = [(p, beca_actual(p["id"])) for p in P]
     becas_act = sum(beca_vigente(p, b, h) for p, b in ultimas)
@@ -2143,25 +2203,49 @@ def pagina_panel() -> None:
                             [("Membresías", [total_mes(s.pagos, m) for m in meses], C_GOLD2),
                              ("Donaciones", [total_mes(s.donaciones, m) for m in meses], C_INK)]))
     with der, st.container(key="card_por_vencer"):
-        prox = sorted([f for f in filas
-                       if f["vence"] and f["estado"] != "Becado (exento)"
-                       and 0 <= (f["vence"] - h).days <= DIAS_ALERTA],
-                      key=lambda f: f["vence"])
-        html(f'<div class="sub">Membresías por vencer ({len(prox)})</div><div class="muted">Próximos {DIAS_ALERTA} días</div>')
+        relevantes = [
+            f for f in filas
+            if f["vence"]
+            and f["estado"] != "Becado (exento)"
+            and not f["periodo_beca"]
+            and vencimiento_en_alerta(f["vence"], h, DIAS_ALERTA)
+        ]
+        proximas = sorted(
+            (f for f in relevantes if f["vence"] >= h),
+            key=lambda f: f["vence"],
+        )
+        vencidas_lista = sorted(
+            (f for f in relevantes if f["vence"] < h),
+            key=lambda f: f["vence"],
+            reverse=True,
+        )
+        prox = proximas + vencidas_lista
+        html(
+            f'<div class="sub">Membresías por vencer o vencidas ({len(prox)})</div>'
+            f'<div class="muted">Próximos {DIAS_ALERTA} días y vencimientos pendientes</div>'
+        )
         if not prox:
-            st.caption("No hay vencimientos próximos.")
+            st.caption("No hay membresías próximas ni vencidas.")
         for f in prox[:6]:
             d = (f["vence"] - h).days
             if d < 0:
-                etiqueta, clase = f"vencida hace {-d} d", "c-vencido"
+                etiqueta, clase = "Vencida", "c-vencido"
+            elif d == 0:
+                etiqueta, clase = "Vence hoy", "c-dias-alerta"
             else:
                 etiqueta, clase = f"{d} días", "c-dias-alerta" if d <= DIAS_ALERTA else ""
             html(f'<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F3ECCF">'
                  f'<span style="font-size:14px">{escape(f["p"]["nombre"])}</span><span class="chip {clase}">{etiqueta}</span></div>')
-        if st.button("Enviar recordatorio", key="btn_recordatorio", width="stretch", disabled=not prox):
+        recordatorios_membresia = proximas + vencidas_lista
+        if st.button(
+            "Enviar recordatorio",
+            key="btn_recordatorio",
+            width="stretch",
+            disabled=not recordatorios_membresia,
+        ):
             enviados = 0
             errores = []
-            for registro in prox:
+            for registro in recordatorios_membresia:
                 participante = registro["p"]
                 nombre = participante.get("nombre", "participante")
                 correo = str(participante.get("correo") or "").strip()
@@ -2169,9 +2253,17 @@ def pagina_panel() -> None:
                 if not email_valido(correo):
                     errores.append(f"{nombre}: correo ausente o inválido")
                     continue
-                ok, detalle = enviar_correos.enviar_recordatorio_membresia(
-                    nombre, correo, dias, configuracion=configuracion
-                )
+                if dias < 0:
+                    ok, detalle = enviar_correos.enviar_recordatorio_membresia_vencida(
+                        correo,
+                        configuracion=configuracion,
+                        nombre=nombre,
+                        fecha_vencimiento=registro["vence"],
+                    )
+                else:
+                    ok, detalle = enviar_correos.enviar_recordatorio_membresia(
+                        nombre, correo, dias, configuracion=configuracion
+                    )
                 if ok:
                     enviados += 1
                 else:
@@ -2187,44 +2279,100 @@ def pagina_panel() -> None:
             if not enviados and not errores:
                 st.info("No hay participantes con correo válido para notificar.")
     with der, st.container(key="card_becas_por_terminar"):
-        becas_por_terminar = []
+        becas_relevantes = []
         for p in P:
+            if p.get("rol") != "Becada":
+                continue
             beca = beca_actual(p["id"])
-            if not beca or not beca_vigente(p, beca, h):
+            if not beca_en_alerta_o_vencida(beca, h, DIAS_ALERTA):
                 continue
             dias_restantes = (beca["termino"] - h).days
-            if 0 <= dias_restantes <= DIAS_ALERTA:
-                becas_por_terminar.append((p, beca, dias_restantes))
-        becas_por_terminar.sort(key=lambda registro: (
-            registro[2],
-            registro[0]["nombre"].casefold(),
-        ))
+            becas_relevantes.append((p, beca, dias_restantes))
+        becas_por_terminar = sorted(
+            (registro for registro in becas_relevantes if registro[2] >= 0),
+            key=lambda registro: (
+                registro[2],
+                registro[0]["nombre"].casefold(),
+            ),
+        ) + sorted(
+            (registro for registro in becas_relevantes if registro[2] < 0),
+            key=lambda registro: (
+                registro[2],
+                registro[0]["nombre"].casefold(),
+            ),
+            reverse=True,
+        )
+        becas_vencidas_para_correo = [
+            registro
+            for registro in becas_relevantes
+            if registro[2] < 0
+            and registro[1]["estado"] == "Activa"
+            and registro[0]["id"] not in s.membresias
+        ]
 
         html(
-            f'<div class="sub">Becas por terminar ({len(becas_por_terminar)})</div>'
-            f'<div class="muted">Próximos {DIAS_ALERTA} días</div>'
+            f'<div class="sub">Becas próximas, vencidas o revocadas ({len(becas_por_terminar)})</div>'
+            f'<div class="muted">Plazos próximos {DIAS_ALERTA} días, vencidas o revocadas</div>'
         )
         if not becas_por_terminar:
-            st.caption("No hay becas próximas a terminar.")
-        for p, _, dias in becas_por_terminar[:6]:
-            if dias == 0:
+            st.caption("No hay becas próximas a terminar ni vencidas.")
+        for p, beca, dias in becas_por_terminar[:6]:
+            if beca["estado"] == "Revocada":
+                if dias < 0:
+                    etiqueta = "Revocada"
+                else:
+                    unidad = "día" if dias == 1 else "días"
+                    etiqueta = f"Revocada · vence en {dias} {unidad}"
+                clase = "c-inact"
+            elif dias < 0:
+                etiqueta, clase = "Vencida", "c-vencido"
+            elif dias == 0:
                 etiqueta = "Termina hoy"
+                clase = "c-dias-alerta"
             elif dias == 1:
                 etiqueta = "1 día"
+                clase = "c-dias-alerta"
             else:
                 etiqueta = f"{dias} días"
+                clase = "c-dias-alerta"
             html(
                 '<div style="display:flex;justify-content:space-between;align-items:center;'
                 'padding:6px 0;border-bottom:1px solid #F3ECCF">'
                 f'<span style="font-size:14px">{escape(p["nombre"])}</span>'
-                f'<span class="chip c-dias-alerta">{etiqueta}</span></div>'
+                f'<span class="chip {clase}">{etiqueta}</span></div>'
             )
-        if st.button("Generar notificación", key="btn_notificacion_becas", width="stretch"):
-            st.toast(
-                f"Notificación creada: hay {len(becas_por_terminar)} beca(s) "
-                f"por terminar en los próximos {DIAS_ALERTA} días.",
-                icon="🔔",
-            )
+        if st.button(
+            "Enviar aviso de becas vencidas",
+            key="btn_notificacion_becas",
+            width="stretch",
+            disabled=not becas_vencidas_para_correo,
+        ):
+            enviados = 0
+            errores = []
+            for participante, beca, _ in becas_vencidas_para_correo:
+                nombre = participante.get("nombre", "participante")
+                correo = str(participante.get("correo") or "").strip()
+                if not email_valido(correo):
+                    errores.append(f"{nombre}: correo ausente o inválido")
+                    continue
+                ok, detalle = enviar_correos.enviar_recordatorio_beca_vencida(
+                    correo,
+                    configuracion=configuracion,
+                    nombre=nombre,
+                    fecha_vencimiento=beca["termino"],
+                )
+                if ok:
+                    enviados += 1
+                else:
+                    errores.append(f"{nombre}: {detalle}")
+                    if "HTTP 401" in detalle:
+                        break
+            if enviados:
+                st.success(f"Se enviaron {enviados} aviso(s) de beca vencida por correo.")
+            if errores:
+                st.warning("No se enviaron estos avisos: " + "; ".join(errores))
+            if not enviados and not errores:
+                st.info("No hay becas vencidas con un correo válido para notificar.")
 
 def pagina_registro() -> None:
     s = st.session_state
@@ -2301,6 +2449,7 @@ def pagina_participantes() -> None:
     por_vencer = sum(
         fila["vence"] is not None
         and fila["estado"] != "Becado (exento)"
+        and not fila["periodo_beca"]
         and 0 <= (fila["vence"] - h).days <= DIAS_ALERTA
         for fila in filas.values()
     )
@@ -2458,13 +2607,14 @@ def pagina_participantes() -> None:
             })
         f3.download_button(
             "Exportar CSV",
-            data=crear_excel_participantes(filas_exportacion),
+            data=lambda filas=filas_exportacion: crear_excel_participantes(filas),
             file_name=f"participantes_{h.isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="dl_participantes_excel",
             width="stretch",
             disabled=not lista,
             help="Descarga las participantes que coinciden con la búsqueda y el filtro de rol.",
+            on_click="ignore",
         )
         if not lista:
             st.caption("No hay participantes que coincidan con la búsqueda.")
@@ -2472,19 +2622,37 @@ def pagina_participantes() -> None:
         for inicio in range(0, len(lista), 2):
             columnas = st.columns(2)
             for columna, p in zip(columnas, lista[inicio:inicio + 2]):
-                with columna, st.container(key=f"card_participante_{p['id']}"):
-                    estado_visible = estado_participante(p["estado"], estado_pago(p))
-                    beca = beca_actual(p["id"])
-                    beca_revocada = bool(beca and beca.get("estado") == "Revocada")
-                    if beca_revocada and estado_visible == "Activa":
-                        estado_visible = "Participante activa"
-                    rol_visible = (
-                        "Beca revocada"
-                        if beca_revocada and p["rol"] == "Becada"
-                        else p["rol"]
+                beca = beca_actual(p["id"])
+                beca_en_tarjeta = beca if p.get("rol") == "Becada" else None
+                beca_expirada = beca_vencida(beca_en_tarjeta, h)
+                beca_revocada = bool(beca and beca.get("estado") == "Revocada")
+                beca_no_vigente = beca_inactiva(beca_en_tarjeta, h)
+                fila_pago = filas.get(p["id"], {})
+                estado_pago_actual = fila_pago.get("estado") or estado_pago(p)
+                membresia_vencida = estado_pago_actual == "Vencido"
+                membresia_vigente = estado_pago_actual in {"Pagado", "Por vencer"}
+                participante_inactivo = membresia_vencida or (
+                    beca_no_vigente and not membresia_vigente
+                )
+                sufijo_tarjeta = "_participante_inactivo" if participante_inactivo else ""
+                with columna, st.container(
+                    key=f"card_participante_{p['id']}{sufijo_tarjeta}"
+                ):
+                    estado_visible = estado_participante(
+                        p["estado"],
+                        estado_pago_actual,
                     )
+                    if membresia_vencida:
+                        estado_visible = "Membresía vencida"
+                    elif not membresia_vigente and beca_expirada:
+                        estado_visible = "Beca inactiva"
+                    elif not membresia_vigente and beca_revocada:
+                        estado_visible = "Beca revocada"
+                    etiquetas_rol = chip(p["rol"])
+                    if participante_inactivo:
+                        etiquetas_rol += f" {chip('Inactiva')}"
                     st.markdown(
-                        f"**{escape(p['nombre'])}** · {chip(rol_visible)}",
+                        f"**{escape(p['nombre'])}** · {etiquetas_rol}",
                         unsafe_allow_html=True,
                     )
                     c_editar, c_eliminar = st.columns(2)
@@ -2507,33 +2675,32 @@ def pagina_participantes() -> None:
 
                     st.caption("País")
                     st.write(p.get("pais") or "—")
-                    fila_pago = filas.get(p["id"], {})
-                    fecha_vencimiento = fila_pago.get("vence")
-                    dias_vencimiento = (
-                        (fecha_vencimiento - h).days if fecha_vencimiento else None
+                    fecha_inicio = (
+                        beca_en_tarjeta.get("inicio")
+                        if beca_en_tarjeta
+                        else fila_pago.get("inicio")
                     )
-                    es_beca_vigente = beca is not None and beca_vigente(p, beca, h)
-                    vencimiento_proximo = (
-                        dias_vencimiento is not None
-                        and 0 <= dias_vencimiento <= DIAS_ALERTA
-                        and (
-                            fila_pago.get("estado") == "Por vencer"
-                            or (fila_pago.get("estado") == "Becado (exento)" and es_beca_vigente)
-                        )
+                    fecha_vencimiento = (
+                        beca_en_tarjeta.get("termino")
+                        if beca_en_tarjeta
+                        else fila_pago.get("vence")
                     )
-                    clase_vencimiento = " alerta" if vencimiento_proximo else ""
-                    if vencimiento_proximo:
-                        etiqueta_vencimiento = (
-                            "Vence hoy" if dias_vencimiento == 0
-                            else "Vence en 1 día" if dias_vencimiento == 1
-                            else f"Vence en {dias_vencimiento} días"
-                        )
-                    else:
-                        etiqueta_vencimiento = "Vencimiento"
+                    clase_vencimiento = (
+                        " alerta"
+                        if vencimiento_en_alerta(fecha_vencimiento, h, DIAS_ALERTA)
+                        else ""
+                    )
+                    texto_vencimiento = formatear_etiqueta_vencimiento(
+                        fecha_vencimiento,
+                        h,
+                        DIAS_ALERTA,
+                    )
                     html(
                         '<div class="fechas-participante">'
-                        f'<div class="fecha-participante"><span>Inicio</span><strong>{fecha_txt(fila_pago.get("inicio"))}</strong></div>'
-                        f'<div class="fecha-participante{clase_vencimiento}"><span>{etiqueta_vencimiento}</span>'
+                        f'<div class="fecha-participante"><span>Inicio</span>'
+                        f'<strong>{fecha_txt(fecha_inicio)}</strong></div>'
+                        f'<div class="fecha-participante{clase_vencimiento}">'
+                        f'<span>{texto_vencimiento}</span>'
                         f'<strong>{fecha_txt(fecha_vencimiento)}</strong></div>'
                         '</div>'
                     )
@@ -2544,15 +2711,23 @@ def pagina_participantes() -> None:
                             f'{escape(motivo_beca)}</div>'
                         )
                     if beca_revocada:
-                        motivo_revocacion = str(beca.get("motivo_revocacion") or "").strip()
+                        motivo_revocacion = str(
+                            beca.get("motivo_revocacion") or ""
+                        ).strip()
                         detalle_revocacion = (
                             escape(motivo_revocacion)
                             if motivo_revocacion
                             else "No hay un motivo de revocación registrado."
                         )
+                        fecha_revocacion = beca.get("fecha_revocacion")
+                        detalle_fecha_revocacion = (
+                            f'<div class="muted" style="margin-top:4px">Revocada el {fecha_txt(fecha_revocacion)}</div>'
+                            if fecha_revocacion
+                            else ""
+                        )
                         html(
                             f'<div class="info info-revocacion"><b>Motivo de revocación</b><br>'
-                            f'{detalle_revocacion}</div>'
+                            f'{detalle_revocacion}{detalle_fecha_revocacion}</div>'
                         )
 
                     st.markdown("**Descripción profesional**")
@@ -2617,17 +2792,16 @@ def pagina_pagos() -> None:
         dialogo_donacion()
     if b3.button("Historial financiero", key="btn_hist_fin", width="stretch", disabled=not s.pagos_db_ok):
         dialogo_historial_fin()
+    filas_exportacion = filas_historial_financiero(
+        s.pagos,
+        s.donaciones,
+        nombre_participante_pago,
+        fecha_txt,
+        plata,
+    )
     b4.download_button(
         "Exportar CSV",
-        data=crear_excel_historial_financiero(
-            filas_historial_financiero(
-                s.pagos,
-                s.donaciones,
-                nombre_participante_pago,
-                fecha_txt,
-                plata,
-            )
-        ),
+        data=lambda filas=filas_exportacion: crear_excel_historial_financiero(filas),
         file_name=f"historial_financiero_{h.isoformat()}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key="dl_historial_fin_csv",
@@ -2638,6 +2812,7 @@ def pagina_pagos() -> None:
             or not (s.pagos or s.donaciones)
         ),
         help="Descarga los pagos y donaciones mostrados en el historial financiero.",
+        on_click="ignore",
     )
 
     cuenta = {e: sum(f["estado"] == e for f in filas) for e in ESTADOS}
@@ -2740,13 +2915,15 @@ def pagina_asistencia() -> None:
         help="Elimina una actividad del período seleccionado y sus marcas de asistencia.",
     ):
         dialogo_eliminar_actividad(acts_periodo)
+    filas_exportacion_asistencia = filas_excel_asistencia(acts_periodo)
     c_export.download_button(
         "Exportar CSV",
-        excel_asistencia(acts_periodo),
+        data=lambda filas=filas_exportacion_asistencia: crear_excel_asistencia(filas),
         file_name="asistencia.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key="btn_exportar_asistencia",
         width="stretch",
+        on_click="ignore",
     )
     if not acts_all:
         st.info("Primero crea una actividad para generar una columna de fecha.")
@@ -2851,7 +3028,11 @@ def formulario_beca() -> None:
         st.warning("No se pueden registrar becas hasta que la tabla Becas esté disponible en Supabase.")
         return
     n = st.session_state.beca_n
-    con_beca = {b["participante_id"] for b in st.session_state.becas if estado_beca(b) == "Activa"}
+    con_beca = {
+        p["id"]
+        for p in st.session_state.participantes
+        if (beca := beca_actual(p["id"])) and beca_vigente(p, beca, hoy())
+    }
     elegibles = [p["id"] for p in st.session_state.participantes if p["id"] not in con_beca]
     pid = st.selectbox("Participante", elegibles, index=None, placeholder="Elige a la participante", key=f"b_p{n}",
                        format_func=lambda i: f"{participante(i)['nombre']} · {participante(i)['rol']}")
@@ -2927,10 +3108,21 @@ def pagina_becas() -> None:
                 asignacion = "Por rol"
                 vigencia = "Sin período formal"
             else:
-                est = estado_beca(b)
+                est = estado_beca(b, p)
                 beca_revocada = b["estado"] == "Revocada"
-                etiqueta_rol = "Beca revocada" if beca_revocada else "Becada"
-                if est == "Activa":
+                rol_becada = p.get("rol") == "Becada"
+                etiqueta_rol = (
+                    "Beca revocada"
+                    if rol_becada and beca_revocada
+                    else "Becada" if rol_becada else p["rol"]
+                )
+                if not rol_becada:
+                    estado_detalle = (
+                        "Beca revocada · fuera del rol actual"
+                        if beca_revocada
+                        else "Fuera del rol actual"
+                    )
+                elif est == "Activa":
                     estado_detalle = "Beca vigente"
                 elif beca_revocada and b.get("fecha_revocacion"):
                     estado_detalle = f"Revocada el {fecha_corta(b['fecha_revocacion'])}"
@@ -2959,8 +3151,12 @@ def pagina_becas() -> None:
             elif est == "Activa":
                 if cols[5].button("Revocar", key=f"mini_rev_{p['id']}"):
                     dialogo_revocar(p["id"])
-            elif cols[5].button("Renovar", key=f"mini_ren_{p['id']}", help=detalle_inactiva(b)):
+            elif p.get("rol") == "Becada" and cols[5].button(
+                "Renovar", key=f"mini_ren_{p['id']}", help=detalle_inactiva(b)
+            ):
                 dialogo_renovar(p["id"])
+            elif p.get("rol") != "Becada":
+                td(cols[5], "Histórica")
             sep()
         if any(b is None for _, b in registros):
             st.info("Sin asignación formal se muestra la asistencia histórica sobre todas las actividades; con período formal, se calcula solo dentro de la vigencia.")
@@ -3058,7 +3254,9 @@ def pagina_reportes() -> None:
         ("check", f"Asistencia · {periodo_asistencia}",
          f"{asistencia_promedio(actividades_periodo)}%",
          f"sobre actividades desde el ingreso; {periodo_asistencia_txt}"),
-        ("alert", "Membresías vencidas", str(sum(estado_pago(p) == "Vencido" for p in P)), "al día de hoy"),
+        ("alert", "Membresías vencidas",
+         str(sum(p["id"] in s.membresias and estado_pago(p) == "Vencido" for p in P)),
+         "al día de hoy"),
     ]):
         celda(col, mc(*m))
 
@@ -3140,22 +3338,24 @@ def pagina_historial() -> None:
         tipos = sorted({x["accion"] for x in logs})
         tipo = f1.selectbox("Tipo de acción", ["Todas las acciones"] + tipos, key="hist_tipo", label_visibility="collapsed")
         q = f2.text_input("Buscar", placeholder="Buscar en el detalle (nombre, monto, motivo…)", key="hist_q", label_visibility="collapsed")
+        filas_historial_exportacion = [
+            [
+                x["ts"].date(),
+                x["ts"].time(),
+                x["accion"],
+                x.get("responsable", "Responsable no registrado"),
+                x["detalle"],
+            ]
+            for x in logs
+        ]
         f3.download_button(
             "Exportar Excel",
-            crear_excel_historial([
-                [
-                    x["ts"].date(),
-                    x["ts"].time(),
-                    x["accion"],
-                    x.get("responsable", "Responsable no registrado"),
-                    x["detalle"],
-                ]
-                for x in logs
-            ]),
+            data=lambda filas=filas_historial_exportacion: crear_excel_historial(filas),
             file_name="historial_acciones.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="dl_hist_excel",
             width="stretch",
+            on_click="ignore",
         )
 
     vistos = [x for x in logs if (tipo == "Todas las acciones" or x["accion"] == tipo) and (not q or q.lower() in x["detalle"].lower() or q.lower() in x.get("responsable", "").lower())][:100]

@@ -22,6 +22,32 @@ def estado_participante(estado_guardado: str, estado_pago: str) -> str:
     return estado_guardado
 
 
+def vencimiento_en_alerta(
+    vencimiento: date | None,
+    hoy: date,
+    dias_alerta: int,
+) -> bool:
+    return vencimiento is not None and (vencimiento - hoy).days <= dias_alerta
+
+
+def etiqueta_vencimiento(
+    vencimiento: date | None,
+    hoy: date,
+    dias_alerta: int,
+) -> str:
+    if vencimiento is None:
+        return "Vencimiento"
+    dias_restantes = (vencimiento - hoy).days
+    if dias_restantes < 0:
+        return "Vencida"
+    if dias_restantes == 0:
+        return "Vence hoy"
+    if dias_restantes <= dias_alerta:
+        unidad = "día" if dias_restantes == 1 else "días"
+        return f"Vence en {dias_restantes} {unidad}"
+    return "Vencimiento"
+
+
 def actividades_desde_ingreso(
     participante: dict[str, Any],
     actividades: list[dict[str, Any]],
